@@ -30,6 +30,7 @@ SCHSM ?= n
 BNSE ?= n
 # SYSTEMD-flag in the scd is deprecated and should not be used anymore; Will be removed in the future; 
 SYSTEMD = n
+PKCS11 ?= n
 
 LOCAL_CFLAGS := -std=gnu99 -I.. -I../include -I../tpm2d -Icommon -pedantic -O2
 LOCAL_CFLAGS += -DTPM_POSIX
@@ -92,6 +93,18 @@ ifeq ($(SYSTEMD),y)
 	LOCAL_CFLAGS += \
 		-DSYSTEMD \
 		-DSCD_CONTROL_SOCKET=NULL
+endif
+ifeq ($(PKCS11), y)
+    # If requested, we build pkcs11 support into the scd
+    LOCAL_CFLAGS += -DENABLEPKCS11 -I../pkcs11-lib 
+	LOCAL_LFLAGS += -ldl
+    # colon-separated list of full paths of the PKCS#11 modules scd may load
+    ifeq ($(SCD_PKCS11_MODULES),)
+    $(error PKCS11=y requires SCD_PKCS11_MODULES, e.g. SCD_PKCS11_MODULES=/usr/lib/softhsm/libsofthsm2.so)
+    endif
+    LOCAL_CFLAGS += -DSCD_PKCS11_MODULES='"$(SCD_PKCS11_MODULES)"'
+    SRC_FILES += \
+	p11token.c
 endif
 
 

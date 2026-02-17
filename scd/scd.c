@@ -46,6 +46,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <signal.h>
+#include <string.h>
 
 // clang-format off
 #ifndef SCD_CONTROL_SOCKET
@@ -373,6 +374,10 @@ scd_token_new(tokentype_t type, const char *uuid, const char *token_info)
 		break;
 	case TOKEN_TYPE_USB:
 		ntoken = token_new(TOKEN_TYPE_USB, token_info, uuid);
+		break;
+	case TOKEN_TYPE_PKCS11:
+		ASSERT(token_info);
+		ntoken = token_new(TOKEN_TYPE_PKCS11, token_info, uuid);
 		break;
 	default:
 		ERROR("Type of token not recognized");
