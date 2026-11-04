@@ -1140,6 +1140,12 @@ CONTAINER_MODULE_FUNCTION_WRAPPER4_IMPL(write_exec_input, int, -1, const uint8_t
 CONTAINER_MODULE_REGISTER_WRAPPER_IMPL(set_exec_winsize, int, void *, uint16_t, uint16_t, int)
 CONTAINER_MODULE_FUNCTION_WRAPPER4_IMPL(set_exec_winsize, int, -1, uint16_t, uint16_t, int)
 
+/* Functions usually implemented and registered by c_seccomp module */
+CONTAINER_MODULE_REGISTER_WRAPPER_IMPL(exec_seccomp_install, int, void *)
+CONTAINER_MODULE_FUNCTION_WRAPPER_IMPL(exec_seccomp_install, int, 0)
+CONTAINER_MODULE_REGISTER_WRAPPER_IMPL(exec_seccomp_attach, int, void *, pid_t, int)
+CONTAINER_MODULE_FUNCTION_WRAPPER3_IMPL(exec_seccomp_attach, int, -1, pid_t, int)
+
 /* Functions usually implemented and registered by c_audit module */
 CONTAINER_MODULE_REGISTER_WRAPPER_IMPL(audit_get_last_ack, const char *, void *)
 CONTAINER_MODULE_FUNCTION_WRAPPER_IMPL(audit_get_last_ack, const char *, "")
