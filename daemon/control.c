@@ -1735,6 +1735,19 @@ control_handle_message(control_t *control, const ControllerToDaemon *msg, int fd
 		}
 	} break;
 
+	case CONTROLLER_TO_DAEMON__COMMAND__CONTAINER_EXEC_ATTACH: {
+		IF_NULL_RETURN(container);
+		TRACE("Got attach request for container");
+
+		// c_run notifies a previously attached client and forwards to this one
+		char *cmd = msg->n_exec_args > 0 || msg->exec_command ? msg->exec_command : NULL;
+		if (container_exec_attach(container, cmd, msg->n_exec_args, msg->exec_args,
+					  msg->exec_term, fd) < 0) {
+			ERROR("Failed to attach");
+			control_send_exec_end(fd);
+		}
+	} break;
+
 	case CONTROLLER_TO_DAEMON__COMMAND__CONTAINER_EXEC_INPUT: {
 		IF_NULL_RETURN(container);
 
