@@ -108,6 +108,7 @@ enum compartment_error {
 	COMPARTMENT_ERROR_AUDIT,
 	COMPARTMENT_ERROR_SMARTCARD,
 	COMPARTMENT_ERROR_VOL_CORRUPTED,
+	COMPARTMENT_ERROR_CONSOLE,
 };
 
 typedef struct compartment_module {
