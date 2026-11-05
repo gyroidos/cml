@@ -367,74 +367,33 @@ control_container_status_free(ContainerStatus *c_status)
 	mem_free0(c_status);
 }
 
-static ssize_t
-control_read_send(int cfd, int fd)
+int
+control_send_exec_output(int fd, const uint8_t *buf, size_t len)
 {
-	/* keep chunks large so a full-screen redraw (vim/less) fits in one
-	 * message; the payload is raw binary pty output */
-	uint8_t buf[64 * 1024];
-	ssize_t count = -1;
+	DaemonToController out = DAEMON_TO_CONTROLLER__INIT;
+	out.code = DAEMON_TO_CONTROLLER__CODE__EXEC_OUTPUT;
+	out.has_exec_output = true;
+	out.exec_output.len = len;
+	out.exec_output.data = (uint8_t *)buf;
 
-	TRACE("Trying to read data from console socket.");
-
-	if ((count = read(fd, buf, sizeof(buf))) > 0) {
-		DaemonToController out = DAEMON_TO_CONTROLLER__INIT;
-		out.code = DAEMON_TO_CONTROLLER__CODE__EXEC_OUTPUT;
-		out.has_exec_output = true;
-		out.exec_output.len = count;
-		out.exec_output.data = buf;
-
-		TRACE("[CONTROL] Read %zd bytes. Sending to control client...", count);
-
-		if (protobuf_send_message(cfd, (ProtobufCMessage *)&out) < 0) {
-			WARN("Could not send exec output to MDM");
-		}
-	} else {
-		TRACE_ERRNO("[CONTROL] Read from console socket returned %zd", count);
+	if (protobuf_send_message(fd, (ProtobufCMessage *)&out) < 0) {
+		WARN("Could not send exec output to control client");
+		return -1;
 	}
-
-	return count;
+	return 0;
 }
 
-static void
-control_cb_read_console(int fd, unsigned events, event_io_t *io, void *data)
+int
+control_send_exec_end(int fd)
 {
-	int *cfd = data;
+	DaemonToController out = DAEMON_TO_CONTROLLER__INIT;
+	out.code = DAEMON_TO_CONTROLLER__CODE__EXEC_END;
 
-	TRACE("Console callback called, events: read: %u, write: %u, except: %u",
-	      (events & EVENT_IO_READ), (events & EVENT_IO_WRITE), (events & EVENT_IO_EXCEPT));
-
-	if ((events & EVENT_IO_READ)) {
-		TRACE("Got output from exec'ed command, trying to read from console socket");
-
-		int count = 0;
-
-		// necessary to get all output from interactive commands
-		do {
-			TRACE("Trying to read all available data from socket");
-			count = control_read_send(*cfd, fd);
-
-			TRACE_ERRNO("Response from read was %d", count);
-		} while (count > 0);
+	if (protobuf_send_message(fd, (ProtobufCMessage *)&out) < 0) {
+		WARN("Could not send exec end to control client");
+		return -1;
 	}
-
-	if ((events & EVENT_IO_EXCEPT)) {
-		TRACE("Detected termination of executed command. Stop listening.");
-
-		event_remove_io(io);
-		event_io_free(io);
-		close(fd);
-
-		DaemonToController out = DAEMON_TO_CONTROLLER__INIT;
-		out.code = DAEMON_TO_CONTROLLER__CODE__EXEC_END;
-
-		if (protobuf_send_message(*cfd, (ProtobufCMessage *)&out) < 0) {
-			WARN("Could not send exec output to MDM");
-		}
-
-		TRACE("Sent notification of command termination to client");
-		mem_free0(cfd);
-	}
+	return 0;
 }
 
 static container_t *
@@ -1768,28 +1727,12 @@ control_handle_message(control_t *control, const ControllerToDaemon *msg, int fd
 			ERROR("Missing command or exec_pty info");
 			break;
 		}
+		// c_run forwards the session's output to this client itself
 		if (container_run(container, msg->exec_pty, msg->exec_command, msg->n_exec_args,
 				  msg->exec_args, msg->exec_term, fd) < 0) {
 			ERROR("Failed to exec");
-
-			DaemonToController out = DAEMON_TO_CONTROLLER__INIT;
-			out.code = DAEMON_TO_CONTROLLER__CODE__EXEC_END;
-
-			if (protobuf_send_message(fd, (ProtobufCMessage *)&out) < 0) {
-				WARN("Could not send exec output to MDM");
-			}
-
-			TRACE("Sent notification of command termination to control client");
-			break;
+			control_send_exec_end(fd);
 		}
-
-		DEBUG("Registering read callback for cmld console socket");
-		int *cfd = mem_new(int, 1);
-		*cfd = fd;
-		event_io_t *event =
-			event_io_new(container_get_console_sock_cmld(container, fd),
-				     EVENT_IO_READ | EVENT_IO_EXCEPT, control_cb_read_console, cfd);
-		event_add_io(event);
 	} break;
 
 	case CONTROLLER_TO_DAEMON__COMMAND__CONTAINER_EXEC_INPUT: {
@@ -1927,6 +1870,20 @@ control_cb_recv_message_local(int fd, unsigned events, event_io_t *io, void *dat
 
 connection_err:
 	cmld_container_ctrl_with_input_abort();
+
+	/*
+	 * let c_run release an exec session bound to this connection: it
+	 * kills the session's command. control keeps no per-connection
+	 * session state (a container may be gone by now), so ask every
+	 * container; c_run ignores connections it does not know.
+	 */
+	for (int i = 0; i < cmld_containers_get_count(); i++) {
+		container_t *c = cmld_container_get_by_index(i);
+		if (!c)
+			continue;
+		container_exec_detach(c, fd);
+	}
+
 	event_remove_io(io);
 	event_io_free(io);
 	if (close(fd) < 0)
