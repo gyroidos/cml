@@ -508,12 +508,6 @@ CONTAINER_MODULE_WRAPPER_DECLARE(add_pid_to_cgroups, int, pid_t pid)
 CONTAINER_MODULE_WRAPPER_DECLARE(set_cap_current_process, int)
 
 /**
- * Get socket fd used to communicate with process executed in container context
- * by using the control run interface
- */
-CONTAINER_MODULE_WRAPPER_DECLARE(get_console_sock_cmld, int, int session_fd)
-
-/**
  * Get the information if the conatiner has encrypted volumes.
  */
 CONTAINER_MODULE_WRAPPER_DECLARE(is_encrypted, bool)
