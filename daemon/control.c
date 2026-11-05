@@ -1748,6 +1748,17 @@ control_handle_message(control_t *control, const ControllerToDaemon *msg, int fd
 		}
 	} break;
 
+	case CONTROLLER_TO_DAEMON__COMMAND__CONTAINER_CONSOLE_ATTACH: {
+		IF_NULL_RETURN(container);
+		TRACE("Got console attach request for container");
+
+		// c_console notifies a previously attached client and forwards to this one
+		if (container_console_attach(container, fd) < 0) {
+			ERROR("Failed to attach to console");
+			control_send_exec_end(fd);
+		}
+	} break;
+
 	case CONTROLLER_TO_DAEMON__COMMAND__CONTAINER_EXEC_INPUT: {
 		IF_NULL_RETURN(container);
 
@@ -1763,7 +1774,10 @@ control_handle_message(control_t *control, const ControllerToDaemon *msg, int fd
 			// no input ignore data nothing to handle
 			break;
 		}
-		res = container_write_exec_input(container, input, len, fd);
+		if (container_console_is_attached(container, fd))
+			res = container_console_write_input(container, input, len, fd);
+		else
+			res = container_write_exec_input(container, input, len, fd);
 		if (res < 0) {
 			ERROR_ERRNO("Failed to write input to exec'ed process");
 		} else if ((size_t)res < len) {
@@ -1779,10 +1793,13 @@ control_handle_message(control_t *control, const ControllerToDaemon *msg, int fd
 			WARN("EXEC_WINSIZE without complete window size, ignoring");
 			break;
 		}
-		if (container_set_exec_winsize(container, msg->exec_winsize_rows,
-					       msg->exec_winsize_cols, fd) < 0) {
+		int wres = container_console_is_attached(container, fd) ?
+				   container_console_set_winsize(container, msg->exec_winsize_rows,
+								 msg->exec_winsize_cols, fd) :
+				   container_set_exec_winsize(container, msg->exec_winsize_rows,
+							      msg->exec_winsize_cols, fd);
+		if (wres < 0)
 			ERROR("Failed to set window size of exec'ed process");
-		}
 	} break;
 
 	case CONTROLLER_TO_DAEMON__COMMAND__CONTAINER_CHANGE_TOKEN_PIN: {
@@ -1885,16 +1902,18 @@ connection_err:
 	cmld_container_ctrl_with_input_abort();
 
 	/*
-	 * let c_run release an exec session bound to this connection: it
-	 * kills the session's command. control keeps no per-connection
+	 * let the modules release a session bound to this connection: c_run
+	 * kills an ephemeral run session or detaches the persistent one,
+	 * c_console detaches the console. control keeps no per-connection
 	 * session state (a container may be gone by now), so ask every
-	 * container; c_run ignores connections it does not know.
+	 * container; modules ignore connections they do not know.
 	 */
 	for (int i = 0; i < cmld_containers_get_count(); i++) {
 		container_t *c = cmld_container_get_by_index(i);
 		if (!c)
 			continue;
 		container_exec_detach(c, fd);
+		container_console_detach(c, fd);
 	}
 
 	event_remove_io(io);
