@@ -66,9 +66,13 @@
 
 extern logf_handler_t *cml_daemon_logfile_handler;
 
+/* default command of a persistent attach session created without a command */
+#define C_RUN_ATTACH_DEFAULT_CMD "/bin/sh"
+
 typedef struct c_run {
 	container_t *container;
 	list_t *sessions;
+	struct c_run_session *attach_session; /* the single persistent attach session, or NULL */
 } c_run_t;
 
 /*
@@ -85,6 +89,7 @@ typedef struct c_run_session {
 	char *pty_slave_name;
 	int pty_slave_fd;
 	event_io_t *pty_master_io; /* forwards or discards the command's output */
+	bool persistent;	   /* attach session: survives client disconnect */
 	bool cleaned_up;	   /* io unregistered, fds closed; callbacks must bail */
 	int create_pty;
 	char *cmd;
@@ -234,6 +239,10 @@ c_run_session_cleanup(c_run_session_t *session)
 	if (session->pty_master_io)
 		event_remove_io(session->pty_master_io);
 
+	// this persistent attach session is going away; forget it in the module
+	if (session->run && session->run->attach_session == session)
+		session->run->attach_session = NULL;
+
 	/*
 	 * closing the last master reference hangs up the pty: the shell, which
 	 * is session leader inside the pidns, and its jobs receive SIGHUP
@@ -268,6 +277,7 @@ c_run_cleanup(void *runp, UNUSED bool is_rebooting)
 	}
 	list_delete(run->sessions);
 	run->sessions = NULL;
+	run->attach_session = NULL;
 }
 
 static int
@@ -778,6 +788,65 @@ c_run_exec_process(void *runp, int create_pty, char *cmd, ssize_t argc, char **a
 }
 
 static int
+c_run_exec_attach(void *runp, char *cmd, ssize_t argc, char **argv, char *term, int session_fd)
+{
+	c_run_t *run = runp;
+	ASSERT(run);
+
+	IF_FALSE_RETVAL(c_run_container_is_running(run), -1);
+
+	// reattach: rebind the existing persistent session to the new client
+	if (run->attach_session) {
+		c_run_session_t *session = run->attach_session;
+		TRACE("Reattaching to persistent session of container %s",
+		      container_get_description(run->container));
+
+		c_run_session_t *bound = c_run_find_session_by_fd(run, session_fd);
+		if (bound && bound != session) {
+			ERROR("Control connection %d already has an exec session", session_fd);
+			return -1;
+		}
+
+		/*
+		 * take over from a still attached client: tell it its session
+		 * ended. The output io now forwards to the new client.
+		 */
+		if (session->fd != -1 && session->fd != session_fd) {
+			INFO("Attach session of container %s taken over by another client",
+			     container_get_description(run->container));
+			c_run_session_end_client(session);
+		}
+
+		session->fd = session_fd;
+		if (session->env_term)
+			mem_free0(session->env_term);
+		session->env_term = term ? mem_printf("TERM=%s", term) : NULL;
+
+		return 0;
+	}
+
+	// first attach: create the persistent session with a pty
+	char *default_argv[] = { C_RUN_ATTACH_DEFAULT_CMD, NULL };
+	if (!cmd) {
+		cmd = C_RUN_ATTACH_DEFAULT_CMD;
+		argv = default_argv;
+		argc = 1;
+	}
+	TRACE("Creating persistent attach session \"%s\" in container %s", cmd,
+	      container_get_description(run->container));
+
+	c_run_session_t *session = c_run_session_new(run, 1, cmd, argc, argv, term, session_fd);
+	IF_NULL_RETVAL(session, -1);
+
+	session->persistent = true;
+	if (c_run_session_start(run, session) < 0)
+		return -1;
+	run->attach_session = session;
+
+	return 0;
+}
+
+static int
 c_run_exec_detach(void *runp, int session_fd)
 {
 	c_run_t *run = runp;
@@ -790,11 +859,18 @@ c_run_exec_detach(void *runp, int session_fd)
 	// the connection is gone; from now on the output io discards
 	session->fd = -1;
 
+	// a still-running attach session survives the disconnect until reattached
+	if (session->persistent) {
+		DEBUG("Detaching persistent session of container %s",
+		      container_get_description(run->container));
+		return 0;
+	}
+
 	/*
-	 * the session ends with its client: kill the exec helper (its child
-	 * gets SIGHUP by PDEATHSIG) and let SIGCHLD free the session
+	 * an ephemeral run ends with its client: kill the exec helper (its
+	 * child gets SIGHUP by PDEATHSIG) and let SIGCHLD free the session
 	 */
-	TRACE("Killing exec session on client disconnect");
+	TRACE("Killing ephemeral exec session on client disconnect");
 	if (session->active_exec_pid != -1)
 		kill(session->active_exec_pid, SIGKILL);
 
@@ -828,6 +904,7 @@ c_run_init(void)
 
 	// register relevant handlers implemented by this module
 	container_register_run_handler(MOD_NAME, c_run_exec_process);
+	container_register_exec_attach_handler(MOD_NAME, c_run_exec_attach);
 	container_register_exec_detach_handler(MOD_NAME, c_run_exec_detach);
 	container_register_write_exec_input_handler(MOD_NAME, c_run_write_exec_input);
 	container_register_set_exec_winsize_handler(MOD_NAME, c_run_set_exec_winsize);
@@ -838,6 +915,7 @@ c_run_deinit(void)
 {
 	// unregister handlers implemented by this module
 	container_unregister_run_handler(MOD_NAME, c_run_exec_process);
+	container_unregister_exec_attach_handler(MOD_NAME, c_run_exec_attach);
 	container_unregister_exec_detach_handler(MOD_NAME, c_run_exec_detach);
 	container_unregister_write_exec_input_handler(MOD_NAME, c_run_write_exec_input);
 	container_unregister_set_exec_winsize_handler(MOD_NAME, c_run_set_exec_winsize);
