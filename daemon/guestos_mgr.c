@@ -87,8 +87,27 @@ guestos_mgr_load_operatingsystems_cb(const char *path, const char *name, UNUSED 
 	char *sig_file = guestos_get_sig_file_new(dir);
 	char *cert_file = guestos_get_cert_file_new(dir);
 
-	crypto_verify_result_t verify_result = crypto_verify_file_block(
-		cfg_file, sig_file, cert_file, GUESTOS_MGR_VERIFY_HASH_ALGO);
+	off_t cfg_len = file_size(cfg_file);
+	IF_TRUE_GOTO_ERROR(cfg_len < 0, cleanup_files);
+	off_t sig_len = file_size(sig_file);
+	IF_TRUE_GOTO_ERROR(sig_len < 0, cleanup_files);
+	off_t cert_len = file_size(cert_file);
+	IF_TRUE_GOTO_ERROR(cert_len < 0, cleanup_files);
+
+	unsigned char *cfg_buf = mem_new0(unsigned char, (size_t)cfg_len);
+	unsigned char *sig_buf = mem_new0(unsigned char, (size_t)sig_len);
+	unsigned char *cert_buf = mem_new0(unsigned char, (size_t)cert_len);
+
+	IF_TRUE_GOTO_ERROR(file_read(cfg_file, (char *)cfg_buf, cfg_len) != (int)cfg_len,
+			   cleanup_bufs);
+	IF_TRUE_GOTO_ERROR(file_read(sig_file, (char *)sig_buf, sig_len) != (int)sig_len,
+			   cleanup_bufs);
+	IF_TRUE_GOTO_ERROR(file_read(cert_file, (char *)cert_buf, cert_len) != (int)cert_len,
+			   cleanup_bufs);
+
+	crypto_verify_result_t verify_result =
+		crypto_verify_buf_block(cfg_buf, cfg_len, sig_buf, sig_len, cert_buf, cert_len,
+					GUESTOS_MGR_VERIFY_HASH_ALGO);
 
 	switch (verify_result) {
 	case VERIFY_GOOD:
@@ -112,7 +131,7 @@ guestos_mgr_load_operatingsystems_cb(const char *path, const char *name, UNUSED 
 		ERROR("Signature verification failed (%d) while loading GuestOS config %s, skipping.",
 		      verify_result, cfg_file);
 		res = 1;
-		goto cleanup_files;
+		goto cleanup_bufs;
 	}
 
 	if (guestos_mgr_add_from_file(cfg_file, guestos_verified) < 0) {
@@ -123,6 +142,10 @@ guestos_mgr_load_operatingsystems_cb(const char *path, const char *name, UNUSED 
 		res = 1;
 	}
 
+cleanup_bufs:
+	mem_free0(cfg_buf);
+	mem_free0(sig_buf);
+	mem_free0(cert_buf);
 cleanup_files:
 	mem_free0(cfg_file);
 	mem_free0(sig_file);
