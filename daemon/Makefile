@@ -113,6 +113,7 @@ SRC_FILES := main.c \
 	guestos.c \
 	guestos_mgr.c \
 	guestos_config.c \
+	signed_config.c \
 	download.c \
 	crypto.c \
 	scd.c \
