@@ -51,32 +51,6 @@ typedef struct guestos guestos_t;
 /******************************************************************************/
 
 /**
- * Returns a new string with the full path of the GuestOS config file.
- * Must be free'd.
- * @param dir the GuestOS directory
- */
-char *
-guestos_get_cfg_file_new(const char *dir);
-
-/**
- * Returns a new string with the full path of the GuestOS signature file.
- * Must be free'd.
- * @param dir the GuestOS directory
- */
-char *
-guestos_get_sig_file_new(const char *dir);
-
-/**
- * Returns a new string with the full path of the GuestOS certificate file.
- * Must be free'd.
- * @param dir the GuestOS directory
- */
-char *
-guestos_get_cert_file_new(const char *dir);
-
-/******************************************************************************/
-
-/**
  * Loads the indicated GuestOS config file with the specified basepath
  * under which it expects its associated files (e.g. images).
  * @param file the GuestOS config file to load
@@ -203,27 +177,6 @@ guestos_images_flash(guestos_t *os);
  */
 void
 guestos_purge(guestos_t *os);
-
-/**
- * Returns a string with the full path of the GuestOS config file.
- * @param os the GuestOS instance
- */
-const char *
-guestos_get_cfg_file(const guestos_t *os);
-
-/**
- * Returns a string with the full path of the GuestOS signature file.
- * @param os the GuestOS instance
- */
-const char *
-guestos_get_sig_file(const guestos_t *os);
-
-/**
- * Returns a string with the full path of the GuestOS certificate file.
- * @param os the GuestOS instance
- */
-const char *
-guestos_get_cert_file(const guestos_t *os);
 
 /**
  * Returns the GuestOS directory where its files are expected.
