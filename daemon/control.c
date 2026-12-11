@@ -688,6 +688,23 @@ control_handle_cmd_list_guestos_configs(UNUSED const ControllerToDaemon *msg, in
 }
 
 /**
+ * Creates a signed_config from the container config, signature and certificate
+ * in msg. Signature and certificate are only taken into account if both are present.
+ */
+static signed_config_t *
+control_container_signed_config_new(const ControllerToDaemon *msg)
+{
+	bool is_signed =
+		msg->has_container_config_signature && msg->has_container_config_certificate;
+
+	return signed_config_new(msg->container_config_file.data, msg->container_config_file.len,
+				 is_signed ? msg->container_config_signature.data : NULL,
+				 is_signed ? msg->container_config_signature.len : 0,
+				 is_signed ? msg->container_config_certificate.data : NULL,
+				 is_signed ? msg->container_config_certificate.len : 0);
+}
+
+/**
  * Handles push_guestos_configs cmd
  * Used in both priv and unpriv control handlers.
  */
@@ -1432,18 +1449,10 @@ control_handle_message(control_t *control, const ControllerToDaemon *msg, int fd
 			break;
 		}
 		container_t *c = NULL;
-		if (msg->has_container_config_signature && msg->has_container_config_certificate) {
-			c = cmld_container_create_from_config(
-				msg->container_config_file.data, msg->container_config_file.len,
-				msg->container_config_signature.data,
-				msg->container_config_signature.len,
-				msg->container_config_certificate.data,
-				msg->container_config_certificate.len);
-		} else {
-			c = cmld_container_create_from_config(msg->container_config_file.data,
-							      msg->container_config_file.len, NULL,
-							      0, NULL, 0);
-		}
+		signed_config_t *sc = control_container_signed_config_new(msg);
+		if (sc)
+			c = cmld_container_create_from_config(sc);
+		signed_config_free(sc);
 		if (NULL == c) {
 			if (protobuf_send_message(fd, (ProtobufCMessage *)&out) < 0)
 				WARN("Could not send empty Response to CREATE");
@@ -1554,17 +1563,9 @@ control_handle_message(control_t *control, const ControllerToDaemon *msg, int fd
 				WARN("Could not send empty Response to UPDATE_CONFIG");
 			break;
 		}
-		if (msg->has_container_config_signature && msg->has_container_config_certificate) {
-			res = cmld_update_config(container, msg->container_config_file.data,
-						 msg->container_config_file.len,
-						 msg->container_config_signature.data,
-						 msg->container_config_signature.len,
-						 msg->container_config_certificate.data,
-						 msg->container_config_certificate.len);
-		} else {
-			res = cmld_update_config(container, msg->container_config_file.data,
-						 msg->container_config_file.len, NULL, 0, NULL, 0);
-		}
+		signed_config_t *sc = control_container_signed_config_new(msg);
+		res = sc ? cmld_update_config(container, sc) : -1;
+		signed_config_free(sc);
 		if (res) {
 			if (protobuf_send_message(fd, (ProtobufCMessage *)&out) < 0)
 				WARN("Could not send empty Response to UPDATE_CONFIG");
