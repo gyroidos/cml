@@ -117,21 +117,6 @@ guestos_new_internal(guestos_config_t *cfg, const char *basepath)
 }
 
 guestos_t *
-guestos_new_from_file(const char *file, const char *basepath)
-{
-	ASSERT(file);
-	ASSERT(basepath);
-	DEBUG("Loading GuestOS from \"%s\".", file);
-
-	guestos_config_t *cfg = guestos_config_new_from_file(file);
-	if (!cfg) {
-		ERROR("Failed loading GuestOS from file \"%s\".", file);
-		return NULL;
-	}
-	return guestos_new_internal(cfg, basepath);
-}
-
-guestos_t *
 guestos_new_from_buffer(const unsigned char *buf, size_t buflen, const char *basepath)
 {
 	ASSERT(buf);
