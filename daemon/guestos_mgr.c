@@ -29,6 +29,7 @@
 #include "cmld.h"
 #include "crypto.h"
 #include "download.h"
+#include "signed_config.h"
 #include "a_b_update/a_b_update.h"
 
 #include "common/macro.h"
@@ -83,31 +84,17 @@ guestos_mgr_load_operatingsystems_cb(const char *path, const char *name, UNUSED 
 		goto cleanup;
 	}
 
-	char *cfg_file = guestos_get_cfg_file_new(dir);
-	char *sig_file = guestos_get_sig_file_new(dir);
-	char *cert_file = guestos_get_cert_file_new(dir);
+	signed_config_t *sc = signed_config_new_from_files(dir);
+	IF_NULL_GOTO_ERROR(sc, cleanup);
 
-	off_t cfg_len = file_size(cfg_file);
-	IF_TRUE_GOTO_ERROR(cfg_len < 0, cleanup_files);
-	off_t sig_len = file_size(sig_file);
-	IF_TRUE_GOTO_ERROR(sig_len < 0, cleanup_files);
-	off_t cert_len = file_size(cert_file);
-	IF_TRUE_GOTO_ERROR(cert_len < 0, cleanup_files);
-
-	unsigned char *cfg_buf = mem_new0(unsigned char, (size_t)cfg_len);
-	unsigned char *sig_buf = mem_new0(unsigned char, (size_t)sig_len);
-	unsigned char *cert_buf = mem_new0(unsigned char, (size_t)cert_len);
-
-	IF_TRUE_GOTO_ERROR(file_read(cfg_file, (char *)cfg_buf, cfg_len) != (int)cfg_len,
-			   cleanup_bufs);
-	IF_TRUE_GOTO_ERROR(file_read(sig_file, (char *)sig_buf, sig_len) != (int)sig_len,
-			   cleanup_bufs);
-	IF_TRUE_GOTO_ERROR(file_read(cert_file, (char *)cert_buf, cert_len) != (int)cert_len,
-			   cleanup_bufs);
+	if (!signed_config_is_signed(sc)) {
+		ERROR("Missing signature or certificate for GuestOS config %s.conf, skipping.",
+		      dir);
+		goto cleanup_sc;
+	}
 
 	crypto_verify_result_t verify_result =
-		crypto_verify_buf_block(cfg_buf, cfg_len, sig_buf, sig_len, cert_buf, cert_len,
-					GUESTOS_MGR_VERIFY_HASH_ALGO);
+		signed_config_verify_block(sc, GUESTOS_MGR_VERIFY_HASH_ALGO);
 
 	switch (verify_result) {
 	case VERIFY_GOOD:
@@ -128,28 +115,25 @@ guestos_mgr_load_operatingsystems_cb(const char *path, const char *name, UNUSED 
 	default:
 		audit_log_event(NULL, FSA, CMLD, GUESTOS_MGMT, "verify-failed", name, 0);
 
-		ERROR("Signature verification failed (%d) while loading GuestOS config %s, skipping.",
-		      verify_result, cfg_file);
+		ERROR("Signature verification failed (%d) while loading GuestOS %s, skipping.",
+		      verify_result, dir);
 		res = 1;
-		goto cleanup_bufs;
+		goto cleanup_sc;
 	}
+
+	size_t cfg_len;
+	const uint8_t *cfg_buf = signed_config_get_cfg(sc, &cfg_len);
 
 	if (guestos_mgr_add_from_buffer(cfg_buf, cfg_len, guestos_verified) < 0) {
-		audit_log_event(NULL, FSA, CMLD, GUESTOS_MGMT, "load-os", cfg_file, 0);
-		WARN("Could not add guest operating system from file %s.", cfg_file);
+		audit_log_event(NULL, FSA, CMLD, GUESTOS_MGMT, "load-os", dir, 0);
+		WARN("Could not add guest operating system from %s.", dir);
 	} else {
-		audit_log_event(NULL, SSA, CMLD, GUESTOS_MGMT, "load-os", cfg_file, 0);
+		audit_log_event(NULL, SSA, CMLD, GUESTOS_MGMT, "load-os", dir, 0);
 		res = 1;
 	}
 
-cleanup_bufs:
-	mem_free0(cfg_buf);
-	mem_free0(sig_buf);
-	mem_free0(cert_buf);
-cleanup_files:
-	mem_free0(cfg_file);
-	mem_free0(sig_file);
-	mem_free0(cert_file);
+cleanup_sc:
+	signed_config_free(sc);
 cleanup:
 	mem_free0(dir);
 	return res;
