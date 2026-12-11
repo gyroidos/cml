@@ -25,6 +25,7 @@
 #include "guestos_config.h"
 
 #include "download.h"
+#include "signed_config.h"
 #include "cmld.h"
 #include "crypto.h"
 #include "a_b_update/a_b_update.h"
@@ -45,9 +46,6 @@
 
 struct guestos {
 	char *dir;			       ///< directory where the guest OS'es files are stored
-	char *cfg_file;			       ///< config file name
-	char *sig_file;			       ///< config signature file name
-	char *cert_file;		       ///< config certificate file name
 	guestos_config_t *cfg;		       ///< pointer to GuestOS config struct
 	guestos_verify_result_t verify_result; ///< result of guestos signature verification
 
@@ -64,26 +62,6 @@ struct guestos {
 #define GUESTOS_VERIFY_BLOCKSIZE 4096	      // blocksize in bytes for verifying partitions
 
 #define GUESTOS_FLASH_BACKUP_DIR "os_update_bak"
-
-/******************************************************************************/
-
-char *
-guestos_get_cfg_file_new(const char *dir)
-{
-	return mem_printf("%s.conf", dir);
-}
-
-char *
-guestos_get_sig_file_new(const char *dir)
-{
-	return mem_printf("%s.sig", dir);
-}
-
-char *
-guestos_get_cert_file_new(const char *dir)
-{
-	return mem_printf("%s.cert", dir);
-}
 
 /******************************************************************************/
 
@@ -131,9 +109,6 @@ guestos_new_internal(guestos_config_t *cfg, const char *basepath)
 	guestos_t *os = mem_new0(guestos_t, 1);
 	os->dir = mem_printf("%s/%s-%" PRIu64 "", basepath, guestos_name,
 			     guestos_config_get_version(cfg));
-	os->cfg_file = guestos_get_cfg_file_new(os->dir);
-	os->sig_file = guestos_get_sig_file_new(os->dir);
-	os->cert_file = guestos_get_cert_file_new(os->dir);
 	os->cfg = cfg;
 	os->downloading = false;
 	os->partialy_flashed = false;
@@ -180,9 +155,6 @@ void
 guestos_free(guestos_t *os)
 {
 	IF_NULL_RETURN(os);
-	mem_free0(os->cert_file);
-	mem_free0(os->sig_file);
-	mem_free0(os->cfg_file);
 	mem_free0(os->dir);
 	guestos_config_free(os->cfg);
 	mem_free0(os);
@@ -1150,19 +1122,8 @@ guestos_purge(guestos_t *os)
 		mem_free0(img_path);
 		mem_free0(img_hash_path);
 	}
-	// remove config and signature file
-	const char *file = guestos_get_cfg_file(os);
-	if (unlink(file) < 0) {
-		WARN_ERRNO("Failed to erase file %s", file);
-	}
-	file = guestos_get_sig_file(os);
-	if (unlink(file) < 0) {
-		WARN_ERRNO("Failed to erase file %s", file);
-	}
-	file = guestos_get_cert_file(os);
-	if (unlink(file) < 0) {
-		WARN_ERRNO("Failed to erase file %s", file);
-	}
+	// remove config, signature and certificate file
+	signed_config_unlink(dir);
 	// remove dir
 	if (rmdir(dir) < 0) {
 		WARN_ERRNO("Failed to remove directory %s", dir);
@@ -1172,27 +1133,6 @@ guestos_purge(guestos_t *os)
 	}
 
 	mount_free(mnt);
-}
-
-const char *
-guestos_get_cfg_file(const guestos_t *os)
-{
-	ASSERT(os);
-	return os->cfg_file;
-}
-
-const char *
-guestos_get_sig_file(const guestos_t *os)
-{
-	ASSERT(os);
-	return os->sig_file;
-}
-
-const char *
-guestos_get_cert_file(const guestos_t *os)
-{
-	ASSERT(os);
-	return os->cert_file;
 }
 
 const char *
