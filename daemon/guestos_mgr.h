@@ -31,6 +31,7 @@
  */
 
 #include "guestos.h"
+#include "signed_config.h"
 
 #include <stdbool.h>
 
@@ -106,18 +107,13 @@ guestos_mgr_purge_obsolete(void);
 
 /**
  * Installs the given new or updated GuestOS config.
- * @param cfg	    buffer with the new/updated GuestOS config to install
- * @param cfglen    length of the given GuestOS config in the buffer
- * @param sig	    buffer with the signature on the given GuestOS config
- * @param siglen    length of the given GuestOS config signature in the buffer
- * @param cert	    buffer with the software signing certificate
- * @param certlen   length of the given software signing cert in the buffer
+ * @param sc	    the new/updated GuestOS config with its signature and the software
+ *		    signing certificate, NULL if no config was provided
  * @param resp_fd   fd to control client, used to signal status of installation
  * @return -1 on error, 0 if installation was started (does NOT imply successful completion!)
  */
 int
-guestos_mgr_push_config(unsigned char *cfg, size_t cfglen, unsigned char *sig, size_t siglen,
-			unsigned char *cert, size_t certlen, int resp_fd);
+guestos_mgr_push_config(const signed_config_t *sc, int resp_fd);
 
 /**
  * Downloads (if necessary) the images for the latest versions of the installed GuestOSes

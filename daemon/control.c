@@ -33,6 +33,7 @@
 #include "cmld.h"
 #include "crypto.h"
 #include "audit.h"
+#include "signed_config.h"
 
 //#define LOGF_LOG_MIN_PRIO LOGF_PRIO_TRACE
 #include "common/macro.h"
@@ -663,12 +664,16 @@ control_handle_cmd_push_guestos_configs(const ControllerToDaemon *msg, int fd)
 	if (!(has_cert = msg->has_guestos_config_certificate))
 		WARN("PUSH_GUESTOS_CONFIG without config certificate");
 
-	guestos_mgr_push_config(has_cfg ? msg->guestos_config_file.data : NULL,
-				has_cfg ? msg->guestos_config_file.len : 0,
-				has_sig ? msg->guestos_config_signature.data : NULL,
-				has_sig ? msg->guestos_config_signature.len : 0,
-				has_cert ? msg->guestos_config_certificate.data : NULL,
-				has_cert ? msg->guestos_config_certificate.len : 0, fd);
+	signed_config_t *sc = NULL;
+	if (has_cfg)
+		sc = signed_config_new(msg->guestos_config_file.data, msg->guestos_config_file.len,
+				       has_sig ? msg->guestos_config_signature.data : NULL,
+				       has_sig ? msg->guestos_config_signature.len : 0,
+				       has_cert ? msg->guestos_config_certificate.data : NULL,
+				       has_cert ? msg->guestos_config_certificate.len : 0);
+
+	guestos_mgr_push_config(sc, fd);
+	signed_config_free(sc);
 }
 
 /**
