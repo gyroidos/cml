@@ -138,16 +138,12 @@ crypto_verify_result_from_proto(TokenToDaemon__Code code)
 typedef struct crypto_callback_task {
 	crypto_hash_callback_t hash_complete;
 	crypto_hash_buf_callback_t hash_buf_complete;
-	crypto_verify_callback_t verify_complete;
 	crypto_verify_buf_callback_t verify_buf_complete;
 	void *data;
 	char *hash_file;
 	unsigned char *hash_buf;
 	size_t hash_buf_len;
 	crypto_hashalgo_t hash_algo;
-	char *verify_data_file;
-	char *verify_sig_file;
-	char *verify_cert_file;
 	unsigned char *verify_data_buf;
 	unsigned char *verify_sig_buf;
 	unsigned char *verify_cert_buf;
@@ -184,21 +180,6 @@ crypto_callback_hash_buf_task_new(crypto_hash_buf_callback_t cb, void *data,
 }
 
 static crypto_callback_task_t *
-crypto_callback_verify_task_new(crypto_verify_callback_t cb, void *data, const char *data_file,
-				const char *sig_file, const char *cert_file,
-				crypto_hashalgo_t hash_algo)
-{
-	crypto_callback_task_t *task = mem_new0(crypto_callback_task_t, 1);
-	task->verify_complete = cb;
-	task->data = data;
-	task->hash_algo = hash_algo;
-	task->verify_data_file = mem_strdup(data_file);
-	task->verify_sig_file = mem_strdup(sig_file);
-	task->verify_cert_file = mem_strdup(cert_file);
-	return task;
-}
-
-static crypto_callback_task_t *
 crypto_callback_verify_buf_task_new(crypto_verify_buf_callback_t cb, void *data,
 				    const unsigned char *data_buf, size_t data_buf_len,
 				    const unsigned char *sig_buf, size_t sig_buf_len,
@@ -229,12 +210,6 @@ crypto_callback_task_free(crypto_callback_task_t *task)
 		mem_free0(task->hash_file);
 	if (task->hash_buf)
 		mem_free0(task->hash_buf);
-	if (task->verify_data_file)
-		mem_free0(task->verify_data_file);
-	if (task->verify_sig_file)
-		mem_free0(task->verify_sig_file);
-	if (task->verify_cert_file)
-		mem_free0(task->verify_cert_file);
 	if (task->verify_data_buf)
 		mem_free0(task->verify_data_buf);
 	if (task->verify_sig_buf)
@@ -299,12 +274,7 @@ crypto_cb(int fd, unsigned events, event_io_t *io, void *data)
 		case TOKEN_TO_DAEMON__CODE__CRYPTO_VERIFY_BAD_SIGNATURE:
 		case TOKEN_TO_DAEMON__CODE__CRYPTO_VERIFY_BAD_CERTIFICATE:
 		case TOKEN_TO_DAEMON__CODE__CRYPTO_VERIFY_LOCALLY_SIGNED:
-			if (task->verify_complete) {
-				task->verify_complete(crypto_verify_result_from_proto(msg->code),
-						      task->verify_data_file, task->verify_sig_file,
-						      task->verify_cert_file, task->hash_algo,
-						      task->data);
-			} else if (task->verify_buf_complete) {
+			if (task->verify_buf_complete) {
 				task->verify_buf_complete(
 					crypto_verify_result_from_proto(msg->code),
 					task->verify_data_buf, task->verify_data_buf_len,
@@ -483,37 +453,6 @@ crypto_hash_buf(const unsigned char *buf, size_t buf_len, crypto_hashalgo_t hash
 }
 
 int
-crypto_verify_file(const char *datafile, const char *sigfile, const char *certfile,
-		   crypto_hashalgo_t hashalgo, crypto_verify_callback_t cb, void *data)
-{
-	ASSERT(datafile);
-	ASSERT(sigfile);
-	ASSERT(certfile);
-	ASSERT(cb);
-
-	crypto_callback_task_t *task =
-		crypto_callback_verify_task_new(cb, data, datafile, sigfile, certfile, hashalgo);
-
-	DaemonToToken out = DAEMON_TO_TOKEN__INIT;
-	out.code = DAEMON_TO_TOKEN__CODE__CRYPTO_VERIFY_FILE;
-	out.verify_data_file = task->verify_data_file;
-	out.verify_sig_file = task->verify_sig_file;
-	out.verify_cert_file = task->verify_cert_file;
-	out.has_hash_algo = true;
-	out.hash_algo = crypto_hashalgo_to_proto(hashalgo);
-
-	// disable certificate time check if not yet provisioned
-	out.has_verify_ignore_time = true;
-	out.verify_ignore_time = !cmld_is_device_provisioned() && !cmld_is_hostedmode_active();
-
-	if (crypto_send_msg(&out, task) < 0) {
-		crypto_callback_task_free(task);
-		return -1;
-	}
-	return 0;
-}
-
-int
 crypto_verify_buf(unsigned char *data_buf, size_t data_buf_len, unsigned char *sig_buf,
 		  size_t sig_buf_len, unsigned char *cert_buf, size_t cert_buf_len,
 		  crypto_hashalgo_t hashalgo, crypto_verify_buf_callback_t cb, void *data)
@@ -583,52 +522,6 @@ crypto_hash_file_block_new(const char *file, crypto_hashalgo_t hashalgo)
 		break;
 	default:
 		ERROR("Invalid TokenToDaemon command %d when hashing file %s", msg->code, file);
-	}
-	protobuf_free_message((ProtobufCMessage *)msg);
-	return ret;
-}
-
-crypto_verify_result_t
-crypto_verify_file_block(const char *datafile, const char *sigfile, const char *certfile,
-			 crypto_hashalgo_t hashalgo)
-{
-	ASSERT(datafile);
-	ASSERT(sigfile);
-	ASSERT(certfile);
-
-	crypto_verify_result_t ret = VERIFY_ERROR;
-
-	DaemonToToken out = DAEMON_TO_TOKEN__INIT;
-	out.code = DAEMON_TO_TOKEN__CODE__CRYPTO_VERIFY_FILE;
-	out.verify_data_file = mem_strdup(datafile);
-	out.verify_sig_file = mem_strdup(sigfile);
-	out.verify_cert_file = mem_strdup(certfile);
-	out.has_hash_algo = true;
-	out.hash_algo = crypto_hashalgo_to_proto(hashalgo);
-
-	// disable certificate time check if not yet provisioned
-	out.has_verify_ignore_time = true;
-	out.verify_ignore_time = !cmld_is_device_provisioned() && !cmld_is_hostedmode_active();
-
-	TokenToDaemon *msg = crypto_send_recv_block(&out);
-	mem_free0(out.verify_data_file);
-	mem_free0(out.verify_sig_file);
-	mem_free0(out.verify_cert_file);
-
-	IF_NULL_RETVAL(msg, VERIFY_ERROR);
-
-	switch (msg->code) {
-	// deal with CRYPTO_VERIFY_* cases
-	case TOKEN_TO_DAEMON__CODE__CRYPTO_VERIFY_GOOD:
-	case TOKEN_TO_DAEMON__CODE__CRYPTO_VERIFY_ERROR:
-	case TOKEN_TO_DAEMON__CODE__CRYPTO_VERIFY_BAD_SIGNATURE:
-	case TOKEN_TO_DAEMON__CODE__CRYPTO_VERIFY_BAD_CERTIFICATE:
-	case TOKEN_TO_DAEMON__CODE__CRYPTO_VERIFY_LOCALLY_SIGNED:
-		ret = crypto_verify_result_from_proto(msg->code);
-		break;
-	default:
-		ERROR("Invalid TokenToDaemon command %d when verifying file %s with signature %s and certificate %s",
-		      msg->code, datafile, sigfile, certfile);
 	}
 	protobuf_free_message((ProtobufCMessage *)msg);
 	return ret;
