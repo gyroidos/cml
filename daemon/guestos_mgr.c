@@ -134,7 +134,7 @@ guestos_mgr_load_operatingsystems_cb(const char *path, const char *name, UNUSED 
 		goto cleanup_bufs;
 	}
 
-	if (guestos_mgr_add_from_file(cfg_file, guestos_verified) < 0) {
+	if (guestos_mgr_add_from_buffer(cfg_buf, cfg_len, guestos_verified) < 0) {
 		audit_log_event(NULL, FSA, CMLD, GUESTOS_MGMT, "load-os", cfg_file, 0);
 		WARN("Could not add guest operating system from file %s.", cfg_file);
 	} else {
@@ -295,6 +295,23 @@ guestos_mgr_add_from_file(const char *file, guestos_verify_result_t verify_resul
 	ASSERT(file);
 
 	guestos_t *os = guestos_new_from_file(file, guestos_basepath);
+	if (!os) {
+		return -1;
+	}
+
+	guestos_set_verify_result(os, verify_result);
+	guestos_list = list_append(guestos_list, os);
+
+	return 0;
+}
+
+int
+guestos_mgr_add_from_buffer(const unsigned char *buf, size_t len,
+			    guestos_verify_result_t verify_result)
+{
+	ASSERT(buf);
+
+	guestos_t *os = guestos_new_from_buffer(buf, len, guestos_basepath);
 	if (!os) {
 		return -1;
 	}
