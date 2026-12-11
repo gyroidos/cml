@@ -278,22 +278,6 @@ guestos_mgr_cleanup(void)
 }
 
 int
-guestos_mgr_add_from_file(const char *file, guestos_verify_result_t verify_result)
-{
-	ASSERT(file);
-
-	guestos_t *os = guestos_new_from_file(file, guestos_basepath);
-	if (!os) {
-		return -1;
-	}
-
-	guestos_set_verify_result(os, verify_result);
-	guestos_list = list_append(guestos_list, os);
-
-	return 0;
-}
-
-int
 guestos_mgr_add_from_buffer(const unsigned char *buf, size_t len,
 			    guestos_verify_result_t verify_result)
 {

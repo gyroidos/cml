@@ -51,16 +51,6 @@ typedef struct guestos guestos_t;
 /******************************************************************************/
 
 /**
- * Loads the indicated GuestOS config file with the specified basepath
- * under which it expects its associated files (e.g. images).
- * @param file the GuestOS config file to load
- * @param basepath the base path for GuestOSes
- * @return the loaded GuestOS instance or NULL on failure
- */
-guestos_t *
-guestos_new_from_file(const char *file, const char *basepath);
-
-/**
  * Loads the GuestOS config from the given buffer with the specified basepath
  * under which it expects its associated files (e.g. images).
  * @param buf the buffer containing the GuestOS config
