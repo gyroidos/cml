@@ -685,7 +685,8 @@ scd_control_handle_crypto_message(const DaemonToToken *msg, int fd)
 			mem_free0(hash);
 	} break;
 	/*
-	 * This case handles verify requests as part of TSF.CML.Updates
+	 * This case handles verify requests as part of TSF.CML.SecureCompartmentInit
+	 * and TSF.CML.Updates
 	 */
 	case DAEMON_TO_TOKEN__CODE__CRYPTO_VERIFY_BUF: {
 		TokenToDaemon out = TOKEN_TO_DAEMON__INIT;
@@ -720,20 +721,6 @@ scd_control_handle_crypto_message(const DaemonToToken *msg, int fd)
 			mem_free0(tmp_cert_file);
 		}
 
-	} break;
-	/*
-	 * This case handles verify requests as part of TSF.CML.SecureCompartmentInit
-	 */
-	case DAEMON_TO_TOKEN__CODE__CRYPTO_VERIFY_FILE: {
-		TRACE("SCD: Handle messsage CRYPTO_VERIFY_FILE");
-		TokenToDaemon out = TOKEN_TO_DAEMON__INIT;
-		bool ignore_time = (msg->has_verify_ignore_time && msg->verify_ignore_time) ?
-					   msg->verify_ignore_time :
-					   false;
-		out.code = scd_control_handle_verify(msg->verify_data_file, msg->verify_sig_file,
-						     msg->verify_cert_file, ignore_time,
-						     switch_proto_hash_algo(msg->hash_algo));
-		protobuf_send_message(fd, (ProtobufCMessage *)&out);
 	} break;
 	default:
 		WARN("DaemonToToken command %d unknown or not implemented yet", msg->code);
@@ -770,7 +757,6 @@ scd_control_cb_recv_message(int fd, unsigned events, event_io_t *io, UNUSED void
 		switch (msg->code) {
 		case DAEMON_TO_TOKEN__CODE__CRYPTO_HASH_FILE:
 		case DAEMON_TO_TOKEN__CODE__CRYPTO_HASH_BUF:
-		case DAEMON_TO_TOKEN__CODE__CRYPTO_VERIFY_FILE:
 		case DAEMON_TO_TOKEN__CODE__CRYPTO_VERIFY_BUF:
 			scd_control_handle_crypto_message(msg, fd);
 			break;
