@@ -219,11 +219,35 @@ crypto_callback_task_free(crypto_callback_task_t *task)
 	mem_free0(task);
 }
 
+/**
+ * Reports an error to the callback of the given task. This ensures that the
+ * callback is called in any case, e.g., to allow freeing the callback data.
+ */
+static void
+crypto_callback_task_error(crypto_callback_task_t *task)
+{
+	ASSERT(task);
+
+	if (task->hash_complete)
+		task->hash_complete(NULL, task->hash_file, task->hash_algo, task->data);
+	if (task->hash_buf_complete)
+		task->hash_buf_complete(NULL, task->hash_buf, task->hash_buf_len, task->hash_algo,
+					task->data);
+	if (task->verify_buf_complete)
+		task->verify_buf_complete(VERIFY_ERROR, task->verify_data_buf,
+					  task->verify_data_buf_len, task->verify_sig_buf,
+					  task->verify_sig_buf_len, task->verify_cert_buf,
+					  task->verify_cert_buf_len, task->hash_algo, task->data);
+}
+
 static void
 crypto_cb(int fd, unsigned events, event_io_t *io, void *data)
 {
 	crypto_callback_task_t *task = data;
 	ASSERT(task);
+
+	// whether the callback of the task has been called
+	bool completed = false;
 
 	TRACE("Received message crypto msg from SCD");
 
@@ -253,6 +277,7 @@ crypto_cb(int fd, unsigned events, event_io_t *io, void *data)
 					task->hash_buf_complete(hash, task->hash_buf,
 								task->hash_buf_len, task->hash_algo,
 								task->data);
+				completed = task->hash_complete || task->hash_buf_complete;
 				if (hash != NULL) {
 					mem_free0(hash);
 				}
@@ -266,6 +291,7 @@ crypto_cb(int fd, unsigned events, event_io_t *io, void *data)
 			if (task->hash_buf_complete)
 				task->hash_buf_complete(NULL, task->hash_buf, task->hash_buf_len,
 							task->hash_algo, task->data);
+			completed = task->hash_complete || task->hash_buf_complete;
 			break;
 
 		// deal with CRYPTO_VERIFY_* cases
@@ -281,6 +307,7 @@ crypto_cb(int fd, unsigned events, event_io_t *io, void *data)
 					task->verify_sig_buf, task->verify_sig_buf_len,
 					task->verify_cert_buf, task->verify_cert_buf_len,
 					task->hash_algo, task->data);
+				completed = true;
 			}
 			break;
 		default:
@@ -292,6 +319,9 @@ crypto_cb(int fd, unsigned events, event_io_t *io, void *data)
 		ERROR("Failed to receive message: EVENT_IO_EXCEPT. Aborting crypto_cb");
 	}
 cleanup:
+	if (!completed)
+		crypto_callback_task_error(task);
+
 	event_remove_io(io);
 	event_io_free(io);
 	crypto_callback_task_free(task);
