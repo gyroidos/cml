@@ -131,7 +131,7 @@ ssl_verify_signature(const char *cert_file, const char *signature_file, const ch
  * an unexpected verification error.
  */
 int
-ssl_verify_signature_from_buf(uint8_t *cert_buf, size_t cert_len, const uint8_t *sig_buf,
+ssl_verify_signature_from_buf(const uint8_t *cert_buf, size_t cert_len, const uint8_t *sig_buf,
 			      size_t sig_len, const uint8_t *buf, size_t buf_len,
 			      const char *digest_algo);
 
