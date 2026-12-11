@@ -1828,7 +1828,7 @@ get_digest_name_by_sig_algo_obj(const ASN1_OBJECT *obj)
 }
 
 int
-ssl_verify_signature_from_buf(uint8_t *cert_buf, size_t cert_len, const uint8_t *sig_buf,
+ssl_verify_signature_from_buf(const uint8_t *cert_buf, size_t cert_len, const uint8_t *sig_buf,
 			      size_t sig_len, const uint8_t *buf, size_t buf_len,
 			      const char *digest_algo)
 
@@ -1839,30 +1839,24 @@ ssl_verify_signature_from_buf(uint8_t *cert_buf, size_t cert_len, const uint8_t 
 
 	int ret = 0;
 
-	// certificate variables
-	X509 *cert;
-	BIO *mem;
-
-	// load certificate
-	mem = BIO_new(BIO_s_mem());
-	BIO_write(mem, cert_buf, cert_len);
-	cert = PEM_read_bio_X509(mem, NULL, 0, NULL);
-	BIO_free(mem);
+	IF_NULL_RETVAL_ERROR(digest_algo, -2);
+	IF_FALSE_RETVAL_ERROR(buf_len <= UINT_MAX, -2);
 
 	DEBUG("Hash algo: %s", digest_algo);
 	unsigned int hash_len = 0;
 	unsigned char *hash = ssl_hash_buf(buf, buf_len, &hash_len, digest_algo);
+	if (!hash) {
+		ERROR("Failed to hash data buffer");
+		return -2;
+	}
 
-	if (0 > (ret = ssl_verify_signature_from_digest((char *)cert_buf, cert_len, sig_buf,
+	if (0 > (ret = ssl_verify_signature_from_digest((const char *)cert_buf, cert_len, sig_buf,
 							sig_len, hash, hash_len, digest_algo))) {
 		ssl_print_err();
 		ERROR("Failed to verify signature");
-		ret = -2;
 	}
 
 	mem_free0(hash);
-	if (cert)
-		X509_free(cert);
 
 	return ret;
 }
