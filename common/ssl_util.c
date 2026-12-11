@@ -952,12 +952,43 @@ cb_verify_ignore_time(int ok, X509_STORE_CTX *ctx)
 int
 ssl_verify_certificate(const char *test_cert_file, const char *root_cert_file, bool ignore_time)
 {
+	IF_NULL_RETVAL_ERROR(test_cert_file, -2);
+
+	off_t test_cert_len = file_size(test_cert_file);
+	if (test_cert_len <= 0) {
+		ERROR("Error loading certificate chain from %s", test_cert_file);
+		return -2;
+	}
+
+	char *test_cert_buf = mem_alloc0(test_cert_len);
+	int bytes_read = file_read(test_cert_file, test_cert_buf, test_cert_len);
+	if (bytes_read < 0) {
+		ERROR("Error loading certificate chain from %s", test_cert_file);
+		mem_free0(test_cert_buf);
+		return -2;
+	}
+
+	int ret = ssl_verify_certificate_from_buf((const uint8_t *)test_cert_buf, bytes_read,
+						  root_cert_file, ignore_time);
+	mem_free0(test_cert_buf);
+	return ret;
+}
+
+int
+ssl_verify_certificate_from_buf(const uint8_t *test_cert_buf, size_t test_cert_len,
+				const char *root_cert_file, bool ignore_time)
+{
 	X509 *test_cert = NULL;
 	X509_STORE *store = NULL;
 	X509_STORE_CTX *context = NULL;
 	STACK_OF(X509) *chainstack = NULL;
 	BIO *stackbio = NULL;
 	int ret = 0;
+
+	if (test_cert_buf == NULL || test_cert_len == 0 || test_cert_len > INT_MAX) {
+		ERROR("Invalid certificate buffer");
+		return -2;
+	}
 
 	if ((store = X509_STORE_new()) == NULL) {
 		ERROR("Error in certificate verification (setup store)");
@@ -982,8 +1013,7 @@ ssl_verify_certificate(const char *test_cert_file, const char *root_cert_file, b
 		goto end;
 	}
 
-	stackbio = BIO_new(BIO_s_file());
-	if (BIO_read_filename(stackbio, test_cert_file) <= 0) {
+	if ((stackbio = BIO_new_mem_buf(test_cert_buf, (int)test_cert_len)) == NULL) {
 		ERROR("Error loading certificate chain");
 		ret = -2;
 		goto end;
