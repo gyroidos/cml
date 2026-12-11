@@ -446,8 +446,15 @@ cmld_container_new(const char *store_path, const uuid_t *existing_uuid, const ui
 	/********************************
 	 * Translate High Level Config into low-level parameters for internal
 	 * constructor */
-	container_config_t *conf = container_config_new(config_filename, config_buf, config_len,
-							sig_buf, sig_len, cert_buf, cert_len);
+	signed_config_t *sc = NULL;
+	if (config_buf &&
+	    !(sc = signed_config_new(config_buf, config_len, sig_buf, sig_len, cert_buf, cert_len))) {
+		WARN("Invalid config for container %s", uuid_string(uuid));
+		goto out;
+	}
+
+	container_config_t *conf = container_config_new(config_filename, sc);
+	signed_config_free(sc);
 
 	if (!conf) {
 		WARN("Could not read config file %s", config_filename);
@@ -2197,9 +2204,12 @@ cmld_update_config(container_t *container, uint8_t *buf, size_t buf_len, uint8_t
 {
 	ASSERT(container);
 	int ret = -1;
+	signed_config_t *sc = signed_config_new(buf, buf_len, sig_buf, sig_len, cert_buf, cert_len);
+	IF_NULL_RETVAL_ERROR(sc, -1);
+
 	container_config_t *conf =
-		container_config_new(container_get_config_filename(container), buf, buf_len,
-				     sig_buf, sig_len, cert_buf, cert_len);
+		container_config_new(container_get_config_filename(container), sc);
+	signed_config_free(sc);
 
 	IF_FALSE_RETVAL_DEBUG(conf, -1);
 
@@ -2285,8 +2295,7 @@ cmld_container_add_net_iface(container_t *container, container_pnet_cfg_t *pnet_
 	}
 
 	const char *config_file = container_get_config_filename(container);
-	container_config_t *conf =
-		config_file ? container_config_new(config_file, NULL, 0, NULL, 0, NULL, 0) : NULL;
+	container_config_t *conf = config_file ? container_config_new(config_file, NULL) : NULL;
 
 	if (!conf) {
 		WARN("Could not load config for container %s, not persisting net iface",
@@ -2314,8 +2323,7 @@ cmld_container_remove_net_iface(container_t *container, const char *iface, bool 
 	}
 
 	const char *config_file = container_get_config_filename(container);
-	container_config_t *conf =
-		config_file ? container_config_new(config_file, NULL, 0, NULL, 0, NULL, 0) : NULL;
+	container_config_t *conf = config_file ? container_config_new(config_file, NULL) : NULL;
 
 	if (!conf) {
 		WARN("Could not load config for container %s, not persisting net iface removal",
