@@ -338,6 +338,35 @@ test_ssl_verify_signature_from_buf_pss_psscert(UNUSED const MunitParameter param
 	return MUNIT_OK;
 }
 
+// A valid signature on modified data must be reported as verification failure (-1)
+static UNUSED MunitResult
+test_ssl_verify_signature_from_buf_bad_signature(UNUSED const MunitParameter params[],
+						 UNUSED void *data)
+{
+	off_t cert_len, sig_len, buf_len;
+	char *cert_buf = NULL;
+	unsigned char *sig_buf = NULL;
+	unsigned char *buf = NULL;
+
+	munit_assert(0 == test_read_certs("testdata/testpki/ssig_cml_single.cert",
+					  "testdata/sigpss_psscert_sha256", "testdata/test-quote",
+					  &cert_buf, &cert_len, &sig_buf, &sig_len, &buf,
+					  &buf_len));
+	munit_assert(0 < buf_len);
+	buf[0] ^= 0xff;
+
+	int ret = ssl_verify_signature_from_buf((unsigned char *)cert_buf, cert_len, sig_buf,
+						sig_len, buf, buf_len, "SHA256");
+
+	munit_assert(ret == -1);
+
+	mem_free(cert_buf);
+	mem_free(sig_buf);
+	mem_free(buf);
+
+	return MUNIT_OK;
+}
+
 static UNUSED MunitResult
 test_ssl_verify_signature_from_buf_pss_psscert_sha512(UNUSED const MunitParameter params[],
 						      UNUSED void *data)
@@ -712,6 +741,91 @@ test_ssl_verify_cert_corrupt_body_trusted_rootca(UNUSED const MunitParameter par
 	return MUNIT_OK;
 }
 
+static int
+test_verify_cert_from_buf(const char *test_cert_file, const char *root_cert_file)
+{
+	off_t cert_len = file_size(test_cert_file);
+	munit_assert(0 < cert_len);
+	uint8_t *cert_buf = mem_alloc0(cert_len);
+	munit_assert(cert_len == file_read(test_cert_file, (char *)cert_buf, cert_len));
+
+	int ret = ssl_verify_certificate_from_buf(cert_buf, cert_len, root_cert_file, false);
+
+	mem_free0(cert_buf);
+	return ret;
+}
+
+// Test <trusted chain> against <trusted rootca> (buffer)
+static MunitResult
+test_ssl_verify_cert_from_buf_trusted_chain_trusted_rootca(UNUSED const MunitParameter params[],
+							   UNUSED void *data)
+{
+	munit_assert(0 == test_verify_cert_from_buf("testdata/testpki/ssig_cml.cert",
+						    "testdata/testpki/ssig_rootca.cert"));
+	return MUNIT_OK;
+}
+
+// Test <untrusted chain> against <trusted rootca> (buffer)
+static MunitResult
+test_ssl_verify_cert_from_buf_untrusted_chain_trusted_rootca(UNUSED const MunitParameter params[],
+							     UNUSED void *data)
+{
+	munit_assert(-1 == test_verify_cert_from_buf("testdata/testpki_untrusted/ssig_cml.cert",
+						     "testdata/testpki/ssig_rootca.cert"));
+	return MUNIT_OK;
+}
+
+// Test <untrusted chain>+<untrusted rootca> against <valid rootca> (buffer)
+static MunitResult
+test_ssl_verify_cert_from_buf_untrusted_complete_chain_trusted_rootca(
+	UNUSED const MunitParameter params[], UNUSED void *data)
+{
+	munit_assert(-1 ==
+		     test_verify_cert_from_buf("testdata/untrusted_chain_including_rootca.cert",
+					       "testdata/testpki/ssig_rootca.cert"));
+	return MUNIT_OK;
+}
+
+// Test <trusted chain> with parameter root CA == NULL (buffer)
+static MunitResult
+test_ssl_verify_cert_from_buf_root_null(UNUSED const MunitParameter params[], UNUSED void *data)
+{
+	munit_assert(-2 == test_verify_cert_from_buf("testdata/testpki/ssig_cml.cert", NULL));
+	return MUNIT_OK;
+}
+
+// Test NULL and empty buffer
+static MunitResult
+test_ssl_verify_cert_from_buf_invalid_buf(UNUSED const MunitParameter params[], UNUSED void *data)
+{
+	uint8_t byte = 0;
+	munit_assert(-2 == ssl_verify_certificate_from_buf(
+				   NULL, 1, "testdata/testpki/ssig_rootca.cert", false));
+	munit_assert(-2 == ssl_verify_certificate_from_buf(
+				   &byte, 0, "testdata/testpki/ssig_rootca.cert", false));
+	return MUNIT_OK;
+}
+
+// Test <garbage, not a cert> against <trusted rootca> (buffer)
+static MunitResult
+test_ssl_verify_cert_from_buf_garbage_trusted_rootca(UNUSED const MunitParameter params[],
+						     UNUSED void *data)
+{
+	munit_assert(-1 == test_verify_cert_from_buf("testdata/garbage.cert",
+						     "testdata/testpki/ssig_rootca.cert"));
+	return MUNIT_OK;
+}
+
+// Test <valid cert with single corrupted character in body> against <trusted rootca> (buffer)
+static MunitResult
+test_ssl_verify_cert_from_buf_corrupt_body_trusted_rootca(UNUSED const MunitParameter params[],
+							  UNUSED void *data)
+{
+	munit_assert(-1 == test_verify_cert_from_buf("testdata/ssig_cml_corrupt_body.cert",
+						     "testdata/testpki/ssig_rootca.cert"));
+	return MUNIT_OK;
+}
+
 static MunitResult
 test_ssl_aes_ecb_pad_success(UNUSED const MunitParameter params[], UNUSED void *data)
 {
@@ -996,6 +1110,28 @@ static MunitTest tests[] = {
 	  NULL },
 	{ "test_ssl_verify_signature_from_buf_pss_psscert_sha512",
 	  test_ssl_verify_signature_from_buf_pss_psscert_sha512, setup, tear_down,
+	  MUNIT_TEST_OPTION_NONE, NULL },
+	{ "test_ssl_verify_signature_from_buf_bad_signature",
+	  test_ssl_verify_signature_from_buf_bad_signature, setup, tear_down,
+	  MUNIT_TEST_OPTION_NONE, NULL },
+	{ "test_ssl_verify_cert_from_buf_trusted_chain_trusted_rootca",
+	  test_ssl_verify_cert_from_buf_trusted_chain_trusted_rootca, setup, tear_down,
+	  MUNIT_TEST_OPTION_NONE, NULL },
+	{ "test_ssl_verify_cert_from_buf_untrusted_chain_trusted_rootca",
+	  test_ssl_verify_cert_from_buf_untrusted_chain_trusted_rootca, setup, tear_down,
+	  MUNIT_TEST_OPTION_NONE, NULL },
+	{ "test_ssl_verify_cert_from_buf_untrusted_complete_chain_trusted_rootca",
+	  test_ssl_verify_cert_from_buf_untrusted_complete_chain_trusted_rootca, setup, tear_down,
+	  MUNIT_TEST_OPTION_NONE, NULL },
+	{ "test_ssl_verify_cert_from_buf_root_null", test_ssl_verify_cert_from_buf_root_null, setup,
+	  tear_down, MUNIT_TEST_OPTION_NONE, NULL },
+	{ "test_ssl_verify_cert_from_buf_invalid_buf", test_ssl_verify_cert_from_buf_invalid_buf,
+	  setup, tear_down, MUNIT_TEST_OPTION_NONE, NULL },
+	{ "test_ssl_verify_cert_from_buf_garbage_trusted_rootca",
+	  test_ssl_verify_cert_from_buf_garbage_trusted_rootca, setup, tear_down,
+	  MUNIT_TEST_OPTION_NONE, NULL },
+	{ "test_ssl_verify_cert_from_buf_corrupt_body_trusted_rootca",
+	  test_ssl_verify_cert_from_buf_corrupt_body_trusted_rootca, setup, tear_down,
 	  MUNIT_TEST_OPTION_NONE, NULL },
 	{ "test_ssl_verify_signature_ssa", test_ssl_verify_signature_ssa, setup, tear_down,
 	  MUNIT_TEST_OPTION_NONE, NULL },
