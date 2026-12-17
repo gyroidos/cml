@@ -398,6 +398,7 @@ crypto_send_msg(const DaemonToToken *out, crypto_callback_task_t *task)
 	if (protobuf_send_message(sock, (ProtobufCMessage *)out) < 0) {
 		event_remove_io(event);
 		event_io_free(event);
+		close(sock);
 		return -1;
 	}
 	return 0;
@@ -426,6 +427,7 @@ crypto_generic_send_msg(const DaemonToToken *out, int resp_fd)
 		event_remove_io(event);
 		event_io_free(event);
 		mem_free0(fd);
+		close(sock);
 		return -1;
 	}
 	return 0;
