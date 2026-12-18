@@ -95,7 +95,7 @@ guestos_new_from_file(const char *file, const char *basepath);
  * @return the loaded GuestOS instance or NULL on failure
  */
 guestos_t *
-guestos_new_from_buffer(unsigned char *buf, size_t buflen, const char *basepath);
+guestos_new_from_buffer(const unsigned char *buf, size_t buflen, const char *basepath);
 
 /**
  * Frees the given GuestOS instance.
