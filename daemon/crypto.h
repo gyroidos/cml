@@ -92,13 +92,6 @@ typedef enum crypto_verify_result {
 } crypto_verify_result_t;
 
 /**
- * Callback function for receiving the result of a signature verification (file)
- */
-typedef void (*crypto_verify_callback_t)(crypto_verify_result_t verify_result,
-					 const char *data_file, const char *sig_file,
-					 const char *cert_file, crypto_hashalgo_t hash_algo,
-					 void *data);
-/**
  * Callback function for receiving the result of a signature verification (buffer)
  */
 typedef void (*crypto_verify_buf_callback_t)(crypto_verify_result_t verify_result,
@@ -106,36 +99,6 @@ typedef void (*crypto_verify_buf_callback_t)(crypto_verify_result_t verify_resul
 					     unsigned char *sig_buf, size_t sig_buf_len,
 					     unsigned char *cert_buf, size_t cert_buf_len,
 					     crypto_hashalgo_t hash_algo, void *data);
-
-/**
- * Requests the scd to verify the signature on the given datafile using the given certificate
- * and report the result to the given callback.
- *
- * @param datafile the file whose signature shall be verified
- * @param sigfile file with the signature on datafile
- * @param certfile certificate file (with public key) to verify the signature in sigfile on datafile
- * @param hash_algo the hash algorithm to use
- * @param cb the callback to receive the result
- * @param data custom data parameter to pass to the callback
- * @return 0 if the verification request was sent and the callback is expected to be called, -1 otherwise
- */
-int
-crypto_verify_file(const char *datafile, const char *sigfile, const char *certfile,
-		   crypto_hashalgo_t hashalgo, crypto_verify_callback_t cb, void *data);
-
-/**
- * Requests the scd to verify the signature on the given datafile using the given certificate,
- * wait for the result and directly return it.
- *
- * @param datafile the file whose signature shall be verified
- * @param sigfile file with the signature on datafile
- * @param certfile certificate file (with public key) to verify the signature in sigfile on datafile
- * @param hash_algo the hash algorithm to use
- * @return the result of the verification
- */
-crypto_verify_result_t
-crypto_verify_file_block(const char *datafile, const char *sigfile, const char *certfile,
-			 crypto_hashalgo_t hashalgo);
 
 /**
  * Requests the scd to verify the signature on the given data buffer using the given certificate

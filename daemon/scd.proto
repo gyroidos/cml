@@ -64,7 +64,8 @@ message DaemonToToken {
 		// crypto commands unrelated to actual secure element (FIXME move elsewhere?!)
 		CRYPTO_HASH_FILE = 50;		// compute hash for file [hash_file]
 		CRYPTO_HASH_BUF = 51;		// compute hash for buffer [hash_buf]
-		CRYPTO_VERIFY_FILE = 60;	// verify certificate and signature on data given in [verify_*_file]
+		reserved 60;			// formerly CRYPTO_VERIFY_FILE
+		reserved "CRYPTO_VERIFY_FILE";
 		CRYPTO_VERIFY_BUF = 61;	// verify certificate and signature on data given in [verify_*_buf]
 
 		TOKEN_ADD = 90;	// create a new scd token
@@ -106,9 +107,8 @@ message DaemonToToken {
 	optional string hash_file = 51;		// the full path to the file to hash
 	optional bytes hash_buf = 52;		// buf with data to hash
 
-	optional string verify_data_file = 60;	// file with data to verify
-	optional string verify_sig_file = 61;	// file with signature for data file
-	optional string verify_cert_file = 62;	// file with certificate
+	reserved 60 to 62;			// formerly verify_{data,sig,cert}_file
+	reserved "verify_data_file", "verify_sig_file", "verify_cert_file";
 
 	optional bytes verify_data_buf = 70;	// buf with data to verify
 	optional bytes verify_sig_buf = 71;	// buf with signature for data file

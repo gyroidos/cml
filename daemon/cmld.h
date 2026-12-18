@@ -38,6 +38,7 @@
 #include "container.h"
 #include "unit.h"
 #include "control.h"
+#include "signed_config.h"
 
 #ifndef DEFAULT_BASE_PATH
 #define DEFAULT_BASE_PATH "/data/cml"
@@ -120,19 +121,14 @@ container_t *
 cmld_container_create_clone(container_t *container);
 
 /**
- * Create a container by providing a config buffer.
+ * Create a container by providing a config.
  *
- * @param config The config for the new container in form of a buffer.
- * @param config_len Length of the given buf.
- * @param sig buffer containing the signature of the configuration
- * @param sig_len length of the given sig_buf
- * @param cert buffer containing the certificate of the configuration
- * @param cert_len length of the given cert_buf
+ * @param sc The config for the new container, optionally with signature and
+ * certificate for verification. The caller keeps ownership of sc.
  * @return The container of the newly created container.
  */
 container_t *
-cmld_container_create_from_config(const uint8_t *config, size_t config_len, uint8_t *sig,
-				  size_t sig_len, uint8_t *cert, size_t cert_len);
+cmld_container_create_from_config(const signed_config_t *sc);
 
 /**
  * Create a container from a config file.
@@ -350,13 +346,13 @@ void
 cmld_reboot_device(void);
 /**
  * This function updates the containers config on storage with the provided
- * protobuf config in buf. A reload is triggerd if the container is stopped
- * to update cmld's view. If the container is not in stopped state a manual
- * reload is necessary.
+ * protobuf config in sc, optionally verified using the signature and certificate
+ * in sc. A reload is triggerd if the container is stopped to update cmld's view.
+ * If the container is not in stopped state a manual reload is necessary.
+ * The caller keeps ownership of sc.
  */
 int
-cmld_update_config(container_t *container, uint8_t *buf, size_t buf_len, uint8_t *sig_buf,
-		   size_t sig_len, uint8_t *cert_buf, size_t cert_len);
+cmld_update_config(container_t *container, const signed_config_t *sc);
 
 const char *
 cmld_get_containers_dir(void);

@@ -103,8 +103,8 @@ ssl_unwrap_key_sym(const unsigned char *kek, const unsigned char *wrapped_key,
 		   size_t wrapped_key_len, unsigned char **plain_key, int *plain_key_len);
 
 /**
- * this function verifies a certificate located in test_cert_file using
- * the root certificate in root_cert_file.
+ * this function verifies a PEM certificate (optionally followed by its chain) located in
+ * test_cert_file using the root certificate in root_cert_file.
  * The parameter ignore_time specifies whether the fields notBefore and notAfter should be considered for the
  * verification result or not.
  * @return Returns 0 on success, -1 if the verification failed and -2 in case of
@@ -112,6 +112,18 @@ ssl_unwrap_key_sym(const unsigned char *kek, const unsigned char *wrapped_key,
  */
 int
 ssl_verify_certificate(const char *test_cert_file, const char *root_cert_file, bool ignore_time);
+
+/**
+ * this function verifies a PEM certificate (optionally followed by its chain) located in
+ * test_cert_buf using the root certificate in root_cert_file.
+ * The parameter ignore_time specifies whether the fields notBefore and notAfter should be considered for the
+ * verification result or not.
+ * @return Returns 0 on success, -1 if the verification failed and -2 in case of
+ * an unexpected verification error.
+ */
+int
+ssl_verify_certificate_from_buf(const uint8_t *test_cert_buf, size_t test_cert_len,
+				const char *root_cert_file, bool ignore_time);
 
 /**
  * verifies a signature stored in signed_file with a certificate stored in cert_file. Thereby, the original
@@ -131,7 +143,7 @@ ssl_verify_signature(const char *cert_file, const char *signature_file, const ch
  * an unexpected verification error.
  */
 int
-ssl_verify_signature_from_buf(uint8_t *cert_buf, size_t cert_len, const uint8_t *sig_buf,
+ssl_verify_signature_from_buf(const uint8_t *cert_buf, size_t cert_len, const uint8_t *sig_buf,
 			      size_t sig_len, const uint8_t *buf, size_t buf_len,
 			      const char *digest_algo);
 

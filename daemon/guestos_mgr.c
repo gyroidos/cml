@@ -29,6 +29,7 @@
 #include "cmld.h"
 #include "crypto.h"
 #include "download.h"
+#include "signed_config.h"
 #include "a_b_update/a_b_update.h"
 
 #include "common/macro.h"
@@ -83,12 +84,19 @@ guestos_mgr_load_operatingsystems_cb(const char *path, const char *name, UNUSED 
 		goto cleanup;
 	}
 
-	char *cfg_file = guestos_get_cfg_file_new(dir);
-	char *sig_file = guestos_get_sig_file_new(dir);
-	char *cert_file = guestos_get_cert_file_new(dir);
+	char *cfg_file = signed_config_cfg_file_new(dir);
 
-	crypto_verify_result_t verify_result = crypto_verify_file_block(
-		cfg_file, sig_file, cert_file, GUESTOS_MGR_VERIFY_HASH_ALGO);
+	signed_config_t *sc = signed_config_new_from_files(dir);
+	IF_NULL_GOTO_ERROR(sc, cleanup_file);
+
+	if (!signed_config_is_signed(sc)) {
+		ERROR("Missing signature or certificate for GuestOS config %s, skipping.",
+		      cfg_file);
+		goto cleanup_sc;
+	}
+
+	crypto_verify_result_t verify_result =
+		signed_config_verify_block(sc, GUESTOS_MGR_VERIFY_HASH_ALGO);
 
 	switch (verify_result) {
 	case VERIFY_GOOD:
@@ -112,10 +120,13 @@ guestos_mgr_load_operatingsystems_cb(const char *path, const char *name, UNUSED 
 		ERROR("Signature verification failed (%d) while loading GuestOS config %s, skipping.",
 		      verify_result, cfg_file);
 		res = 1;
-		goto cleanup_files;
+		goto cleanup_sc;
 	}
 
-	if (guestos_mgr_add_from_file(cfg_file, guestos_verified) < 0) {
+	size_t cfg_len;
+	const uint8_t *cfg_buf = signed_config_get_cfg(sc, &cfg_len);
+
+	if (guestos_mgr_add_from_buffer(cfg_buf, cfg_len, guestos_verified) < 0) {
 		audit_log_event(NULL, FSA, CMLD, GUESTOS_MGMT, "load-os", cfg_file, 0);
 		WARN("Could not add guest operating system from file %s.", cfg_file);
 	} else {
@@ -123,10 +134,10 @@ guestos_mgr_load_operatingsystems_cb(const char *path, const char *name, UNUSED 
 		res = 1;
 	}
 
-cleanup_files:
+cleanup_sc:
+	signed_config_free(sc);
+cleanup_file:
 	mem_free0(cfg_file);
-	mem_free0(sig_file);
-	mem_free0(cert_file);
 cleanup:
 	mem_free0(dir);
 	return res;
@@ -267,11 +278,12 @@ guestos_mgr_cleanup(void)
 }
 
 int
-guestos_mgr_add_from_file(const char *file, guestos_verify_result_t verify_result)
+guestos_mgr_add_from_buffer(const unsigned char *buf, size_t len,
+			    guestos_verify_result_t verify_result)
 {
-	ASSERT(file);
+	ASSERT(buf);
 
-	guestos_t *os = guestos_new_from_file(file, guestos_basepath);
+	guestos_t *os = guestos_new_from_buffer(buf, len, guestos_basepath);
 	if (!os) {
 		return -1;
 	}
@@ -480,16 +492,16 @@ write_to_tmpfile_new(unsigned char *buf, size_t buflen)
 }
 
 static void
-push_config_verify_buf_cb(crypto_verify_result_t verify_result, unsigned char *cfg_buf,
-			  size_t cfg_buf_len, unsigned char *sig_buf, size_t sig_buf_len,
-			  unsigned char *cert_buf, size_t cert_buf_len,
-			  UNUSED crypto_hashalgo_t hash_algo, void *data)
+push_config_verify_cb(crypto_verify_result_t verify_result, const signed_config_t *sc, void *data)
 {
 	INFO("Push GuestOS config (Phase 2)");
 	int *resp_fd = data;
 	ASSERT(resp_fd);
+	ASSERT(sc);
 
-	guestos_t *os = guestos_new_from_buffer(cfg_buf, cfg_buf_len, guestos_basepath);
+	size_t cfg_len;
+	const uint8_t *cfg_buf = signed_config_get_cfg(sc, &cfg_len);
+	guestos_t *os = guestos_new_from_buffer(cfg_buf, cfg_len, guestos_basepath);
 
 	/*
 	 * guestos_get_name() borrows a pointer into the protobuf-unpacked
@@ -588,25 +600,11 @@ push_config_verify_buf_cb(crypto_verify_result_t verify_result, unsigned char *c
 	}
 
 	// 2. save pushed config, signature and cert
-	if (file_write(guestos_get_cfg_file(os), (char *)cfg_buf, cfg_buf_len) < 0) {
+	if (signed_config_write(sc, dir) < 0) {
 		audit_log_event(NULL, FSA, CMLD, GUESTOS_MGMT, "push-os-store-config",
 				guestos_basepath, 0);
-		ERROR_ERRNO("Failed to write GuestOS config from buffer to %s",
-			    guestos_get_cfg_file(os));
-		goto cleanup_purge;
-	}
-	if (file_write(guestos_get_sig_file(os), (char *)sig_buf, sig_buf_len) < 0) {
-		audit_log_event(NULL, FSA, CMLD, GUESTOS_MGMT, "push-os-store-signature",
-				guestos_basepath, 0);
-		ERROR_ERRNO("Failed to write GuestOS config signature from buffer to %s",
-			    guestos_get_sig_file(os));
-		goto cleanup_purge;
-	}
-	if (file_write(guestos_get_cert_file(os), (char *)cert_buf, cert_buf_len) < 0) {
-		audit_log_event(NULL, FSA, CMLD, GUESTOS_MGMT, "push-os-store-certificate",
-				guestos_basepath, 0);
-		ERROR_ERRNO("Failed to write GuestOS config certificate from buffer to %s",
-			    guestos_get_cert_file(os));
+		ERROR("Failed to write GuestOS config, signature and certificate to %s.{conf,sig,cert}",
+		      dir);
 		goto cleanup_purge;
 	}
 
@@ -643,28 +641,27 @@ err:
 }
 
 int
-guestos_mgr_push_config(unsigned char *cfg, size_t cfglen, unsigned char *sig, size_t siglen,
-			unsigned char *cert, size_t certlen, int resp_fd)
+guestos_mgr_push_config(const signed_config_t *sc, int resp_fd)
 {
 	INFO("Push GuestOS config (Phase 1)");
 
 	int res = -1;
 	int *cb_resp_fd = mem_new0(int, 1);
 	*cb_resp_fd = resp_fd;
+	size_t len;
 
-	if (!cfg) {
+	if (!sc) {
 		audit_log_event(NULL, FSA, CMLD, GUESTOS_MGMT, "push-os-missing-config",
 				guestos_basepath, 0);
-	} else if (!sig) {
+	} else if (!signed_config_get_sig(sc, &len)) {
 		audit_log_event(NULL, FSA, CMLD, GUESTOS_MGMT, "push-os-missing-signature",
 				guestos_basepath, 0);
-	} else if (!cert) {
+	} else if (!signed_config_get_cert(sc, &len)) {
 		audit_log_event(NULL, FSA, CMLD, GUESTOS_MGMT, "push-os-missing-certificate",
 				guestos_basepath, 0);
 	} else {
-		res = crypto_verify_buf(cfg, cfglen, sig, siglen, cert, certlen,
-					GUESTOS_MGR_VERIFY_HASH_ALGO, push_config_verify_buf_cb,
-					cb_resp_fd);
+		res = signed_config_verify(sc, GUESTOS_MGR_VERIFY_HASH_ALGO, push_config_verify_cb,
+					   cb_resp_fd);
 	}
 	if (res < 0) {
 		if (control_send_message(CONTROL_RESPONSE_GUESTOS_MGR_INSTALL_FAILED, resp_fd) < 0)

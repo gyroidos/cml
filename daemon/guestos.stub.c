@@ -32,8 +32,7 @@ guestos_mgr_update_images(void)
 }
 
 int
-guestos_mgr_push_config(UNUSED unsigned char *cfg, UNUSED size_t cfglen, UNUSED unsigned char *sig,
-			UNUSED size_t siglen, UNUSED unsigned char *cert, UNUSED size_t certlen)
+guestos_mgr_push_config(UNUSED const signed_config_t *sc, UNUSED int resp_fd)
 {
 	// TODO
 	return 0;

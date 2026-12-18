@@ -394,19 +394,17 @@ cmld_set_device_provisioned(void)
  * created in the given store_path using the given config buffer and the given
  * UUID.
  *
- * Optionally sig, cert buffers and length paramters could be set to non zero/NULL
- * values for signature verification of the corresponding configuration contained
- * in config buffer.
+ * The given config is a signed_config which optionally contains signature and
+ * certificate for verification of the configuration. The caller keeps ownership
+ * of it.
  *
  * @return The new container object or NULL if something went wrong.
  */
 static container_t *
-cmld_container_new(const char *store_path, const uuid_t *existing_uuid, const uint8_t *config_buf,
-		   size_t config_len, uint8_t *sig_buf, size_t sig_len, uint8_t *cert_buf,
-		   size_t cert_len)
+cmld_container_new(const char *store_path, const uuid_t *existing_uuid, const signed_config_t *sc)
 {
 	ASSERT(store_path);
-	ASSERT(existing_uuid || config_buf);
+	ASSERT(existing_uuid || sc);
 
 	const char *name;
 	bool ns_usr;
@@ -446,8 +444,7 @@ cmld_container_new(const char *store_path, const uuid_t *existing_uuid, const ui
 	/********************************
 	 * Translate High Level Config into low-level parameters for internal
 	 * constructor */
-	container_config_t *conf = container_config_new(config_filename, config_buf, config_len,
-							sig_buf, sig_len, cert_buf, cert_len);
+	container_config_t *conf = container_config_new(config_filename, sc);
 
 	if (!conf) {
 		WARN("Could not read config file %s", config_filename);
@@ -562,8 +559,12 @@ cmld_container_new(const char *store_path, const uuid_t *existing_uuid, const ui
 		container_config_fill_mount(conf, container_get_mnt(c));
 		// only try to write the container config for new containers and skip it for reloads
 		if (!existing_uuid) {
-			if (-1 == container_config_write(conf, config_buf, config_len, sig_buf,
-							 sig_len, cert_buf, cert_len)) {
+			size_t cfg_len, sig_len, cert_len;
+			const uint8_t *cfg_buf = sc ? signed_config_get_cfg(sc, &cfg_len) : NULL;
+			const uint8_t *sig_buf = sc ? signed_config_get_sig(sc, &sig_len) : NULL;
+			const uint8_t *cert_buf = sc ? signed_config_get_cert(sc, &cert_len) : NULL;
+			if (-1 == container_config_write(conf, cfg_buf, cfg_len, sig_buf, sig_len,
+							 cert_buf, cert_len)) {
 				container_destroy(c);
 				container_free(c);
 				c = NULL;
@@ -651,7 +652,7 @@ cmld_reload_container_internal(const uuid_t *uuid, const char *path, container_c
 			goto cleanup;
 		}
 	}
-	c = cmld_container_new(path, uuid_tmp, NULL, 0, NULL, 0, NULL, 0);
+	c = cmld_container_new(path, uuid_tmp, NULL);
 	if (!c) {
 		WARN("Could not create new container object");
 		c = c_current;
@@ -1820,16 +1821,13 @@ cmld_container_create_clone(container_t *container)
 }
 
 container_t *
-cmld_container_create_from_config(const uint8_t *config, size_t config_len, uint8_t *sig,
-				  size_t sig_len, uint8_t *cert, size_t cert_len)
+cmld_container_create_from_config(const signed_config_t *sc)
 {
-	ASSERT(config);
-	ASSERT(config_len);
+	ASSERT(sc);
 	char *path = mem_printf("%s/%s", cmld_path, CMLD_PATH_CONTAINERS_DIR);
 	IF_NULL_RETVAL(path, NULL);
 
-	container_t *c =
-		cmld_container_new(path, NULL, config, config_len, sig, sig_len, cert, cert_len);
+	container_t *c = cmld_container_new(path, NULL, sc);
 
 	if (c) {
 		// check if enough disk space is available
@@ -2192,14 +2190,13 @@ cmld_container_has_token_changed(container_t *container, container_config_t *con
 }
 
 int
-cmld_update_config(container_t *container, uint8_t *buf, size_t buf_len, uint8_t *sig_buf,
-		   size_t sig_len, uint8_t *cert_buf, size_t cert_len)
+cmld_update_config(container_t *container, const signed_config_t *sc)
 {
 	ASSERT(container);
+	ASSERT(sc);
 	int ret = -1;
 	container_config_t *conf =
-		container_config_new(container_get_config_filename(container), buf, buf_len,
-				     sig_buf, sig_len, cert_buf, cert_len);
+		container_config_new(container_get_config_filename(container), sc);
 
 	IF_FALSE_RETVAL_DEBUG(conf, -1);
 
@@ -2217,6 +2214,10 @@ cmld_update_config(container_t *container, uint8_t *buf, size_t buf_len, uint8_t
 				    out);
 	}
 
+	size_t buf_len, sig_len, cert_len;
+	const uint8_t *buf = signed_config_get_cfg(sc, &buf_len);
+	const uint8_t *sig_buf = signed_config_get_sig(sc, &sig_len);
+	const uint8_t *cert_buf = signed_config_get_cert(sc, &cert_len);
 	ret = container_config_write(conf, buf, buf_len, sig_buf, sig_len, cert_buf, cert_len);
 	IF_TRUE_GOTO_ERROR(ret, out);
 	container_set_sync_state(container, false);
@@ -2285,8 +2286,7 @@ cmld_container_add_net_iface(container_t *container, container_pnet_cfg_t *pnet_
 	}
 
 	const char *config_file = container_get_config_filename(container);
-	container_config_t *conf =
-		config_file ? container_config_new(config_file, NULL, 0, NULL, 0, NULL, 0) : NULL;
+	container_config_t *conf = config_file ? container_config_new(config_file, NULL) : NULL;
 
 	if (!conf) {
 		WARN("Could not load config for container %s, not persisting net iface",
@@ -2314,8 +2314,7 @@ cmld_container_remove_net_iface(container_t *container, const char *iface, bool 
 	}
 
 	const char *config_file = container_get_config_filename(container);
-	container_config_t *conf =
-		config_file ? container_config_new(config_file, NULL, 0, NULL, 0, NULL, 0) : NULL;
+	container_config_t *conf = config_file ? container_config_new(config_file, NULL) : NULL;
 
 	if (!conf) {
 		WARN("Could not load config for container %s, not persisting net iface removal",

@@ -33,21 +33,7 @@
 
 /******************************************************************************/
 guestos_config_t *
-guestos_config_new_from_file(const char *file)
-{
-	ASSERT(file);
-	DEBUG("Loading GuestOS config from \"%s\".", file);
-
-	GuestOSConfig *cfg = (GuestOSConfig *)protobuf_message_new_from_textfile(
-		file, &guest_osconfig__descriptor);
-	if (!cfg) {
-		ERROR("Failed loading GuestOS config from file \"%s\".", file);
-	}
-	return cfg;
-}
-
-guestos_config_t *
-guestos_config_new_from_buffer(unsigned char *buf, size_t buflen)
+guestos_config_new_from_buffer(const unsigned char *buf, size_t buflen)
 {
 	ASSERT(buf);
 	DEBUG("Loading GuestOS config from string.");
@@ -70,13 +56,6 @@ guestos_config_free(guestos_config_t *cfg)
 {
 	ASSERT(cfg);
 	protobuf_free_message((ProtobufCMessage *)cfg);
-}
-
-int
-guestos_config_write_to_file(const guestos_config_t *cfg, const char *file)
-{
-	ASSERT(cfg);
-	return protobuf_message_write_to_file(file, (ProtobufCMessage *)cfg);
 }
 
 /******************************************************************************/
