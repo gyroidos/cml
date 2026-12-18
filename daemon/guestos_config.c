@@ -47,7 +47,7 @@ guestos_config_new_from_file(const char *file)
 }
 
 guestos_config_t *
-guestos_config_new_from_buffer(unsigned char *buf, size_t buflen)
+guestos_config_new_from_buffer(const unsigned char *buf, size_t buflen)
 {
 	ASSERT(buf);
 	DEBUG("Loading GuestOS config from string.");
