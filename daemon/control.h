@@ -36,6 +36,8 @@
 #define CONTROL_H
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 /**
  * Data structure containing the variables associated to a control socket.
@@ -144,5 +146,19 @@ control_get_client_sock(control_t *control);
  */
 int
 control_send_message(control_message_t message, int fd);
+
+/**
+ * Sends output of an exec or console session to the attached control client.
+ * Used by the modules owning the session (c_run, c_console).
+ */
+int
+control_send_exec_output(int fd, const uint8_t *buf, size_t len);
+
+/**
+ * Notifies the control client that its exec or console session ended
+ * (command terminated, container stopped, or the session was taken over).
+ */
+int
+control_send_exec_end(int fd);
 
 #endif /* CONTROL_H */

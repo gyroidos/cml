@@ -367,74 +367,33 @@ control_container_status_free(ContainerStatus *c_status)
 	mem_free0(c_status);
 }
 
-static ssize_t
-control_read_send(int cfd, int fd)
+int
+control_send_exec_output(int fd, const uint8_t *buf, size_t len)
 {
-	uint8_t buf[1024];
-	ssize_t count = -1;
+	DaemonToController out = DAEMON_TO_CONTROLLER__INIT;
+	out.code = DAEMON_TO_CONTROLLER__CODE__EXEC_OUTPUT;
+	out.has_exec_output = true;
+	out.exec_output.len = len;
+	out.exec_output.data = (uint8_t *)buf;
 
-	TRACE("Trying to read data from console socket.");
-
-	if ((count = read(fd, buf, 1023)) > 0) {
-		buf[count] = 0;
-
-		DaemonToController out = DAEMON_TO_CONTROLLER__INIT;
-		out.code = DAEMON_TO_CONTROLLER__CODE__EXEC_OUTPUT;
-		out.has_exec_output = true;
-		out.exec_output.len = count;
-		out.exec_output.data = buf;
-
-		TRACE("[CONTROL] Read %zd bytes: %s. Sending to control client...", count, buf);
-
-		if (protobuf_send_message(cfd, (ProtobufCMessage *)&out) < 0) {
-			WARN("Could not send exec output to MDM");
-		}
-	} else {
-		TRACE_ERRNO("[CONTROL] Read from console socket returned %zd", count);
+	if (protobuf_send_message(fd, (ProtobufCMessage *)&out) < 0) {
+		WARN("Could not send exec output to control client");
+		return -1;
 	}
-
-	return count;
+	return 0;
 }
 
-static void
-control_cb_read_console(int fd, unsigned events, event_io_t *io, void *data)
+int
+control_send_exec_end(int fd)
 {
-	int *cfd = data;
+	DaemonToController out = DAEMON_TO_CONTROLLER__INIT;
+	out.code = DAEMON_TO_CONTROLLER__CODE__EXEC_END;
 
-	TRACE("Console callback called, events: read: %u, write: %u, except: %u",
-	      (events & EVENT_IO_READ), (events & EVENT_IO_WRITE), (events & EVENT_IO_EXCEPT));
-
-	if ((events & EVENT_IO_READ)) {
-		TRACE("Got output from exec'ed command, trying to read from console socket");
-
-		int count = 0;
-
-		// necessary to get all output from interactive commands
-		do {
-			TRACE("Trying to read all available data from socket");
-			count = control_read_send(*cfd, fd);
-
-			TRACE_ERRNO("Response from read was %d", count);
-		} while (count > 0);
+	if (protobuf_send_message(fd, (ProtobufCMessage *)&out) < 0) {
+		WARN("Could not send exec end to control client");
+		return -1;
 	}
-
-	if ((events & EVENT_IO_EXCEPT)) {
-		TRACE("Detected termination of executed command. Stop listening.");
-
-		event_remove_io(io);
-		event_io_free(io);
-		close(fd);
-
-		DaemonToController out = DAEMON_TO_CONTROLLER__INIT;
-		out.code = DAEMON_TO_CONTROLLER__CODE__EXEC_END;
-
-		if (protobuf_send_message(*cfd, (ProtobufCMessage *)&out) < 0) {
-			WARN("Could not send exec output to MDM");
-		}
-
-		TRACE("Sent notification of command termination to client");
-		mem_free0(cfd);
-	}
+	return 0;
 }
 
 static container_t *
@@ -1768,40 +1727,79 @@ control_handle_message(control_t *control, const ControllerToDaemon *msg, int fd
 			ERROR("Missing command or exec_pty info");
 			break;
 		}
+		// c_run forwards the session's output to this client itself
 		if (container_run(container, msg->exec_pty, msg->exec_command, msg->n_exec_args,
-				  msg->exec_args, fd) < 0) {
+				  msg->exec_args, msg->exec_term, fd) < 0) {
 			ERROR("Failed to exec");
+			control_send_exec_end(fd);
+		}
+	} break;
 
-			DaemonToController out = DAEMON_TO_CONTROLLER__INIT;
-			out.code = DAEMON_TO_CONTROLLER__CODE__EXEC_END;
+	case CONTROLLER_TO_DAEMON__COMMAND__CONTAINER_EXEC_ATTACH: {
+		IF_NULL_RETURN(container);
+		TRACE("Got attach request for container");
 
-			if (protobuf_send_message(fd, (ProtobufCMessage *)&out) < 0) {
-				WARN("Could not send exec output to MDM");
-			}
+		// c_run notifies a previously attached client and forwards to this one
+		char *cmd = msg->n_exec_args > 0 || msg->exec_command ? msg->exec_command : NULL;
+		if (container_exec_attach(container, cmd, msg->n_exec_args, msg->exec_args,
+					  msg->exec_term, fd) < 0) {
+			ERROR("Failed to attach");
+			control_send_exec_end(fd);
+		}
+	} break;
 
-			TRACE("Sent notification of command termination to control client");
-			break;
+	case CONTROLLER_TO_DAEMON__COMMAND__CONTAINER_CONSOLE_ATTACH: {
+		IF_NULL_RETURN(container);
+		TRACE("Got console attach request for container");
 
-		} else {
-			DEBUG("Registering read callback for cmld console socket");
-			int *cfd = mem_new(int, 1);
-			*cfd = fd;
-			event_io_t *event =
-				event_io_new(container_get_console_sock_cmld(container, fd),
-					     EVENT_IO_READ | EVENT_IO_EXCEPT,
-					     control_cb_read_console, cfd);
-			event_add_io(event);
+		// c_console notifies a previously attached client and forwards to this one
+		if (container_console_attach(container, fd) < 0) {
+			ERROR("Failed to attach to console");
+			control_send_exec_end(fd);
 		}
 	} break;
 
 	case CONTROLLER_TO_DAEMON__COMMAND__CONTAINER_EXEC_INPUT: {
 		IF_NULL_RETURN(container);
-		TRACE("Got input for exec'ed process. Sending message on fd");
 
-		int ret = container_write_exec_input(container, msg->exec_input, fd);
-		if (ret < 0) {
-			ERROR_ERRNO("Failed to write input to exec'ed process");
+		const uint8_t *input = NULL;
+		size_t len = 0;
+		if (msg->has_exec_input_raw) {
+			input = msg->exec_input_raw.data;
+			len = msg->exec_input_raw.len;
+		} else if (msg->exec_input) {
+			input = (const uint8_t *)msg->exec_input;
+			len = strlen(msg->exec_input);
+		} else {
+			// no input ignore data nothing to handle
+			break;
 		}
+		if (container_console_is_attached(container, fd))
+			res = container_console_write_input(container, input, len, fd);
+		else
+			res = container_write_exec_input(container, input, len, fd);
+		if (res < 0) {
+			ERROR_ERRNO("Failed to write input to exec'ed process");
+		} else if ((size_t)res < len) {
+			WARN("Exec'ed process does not read its input, dropped %zu bytes",
+			     len - (size_t)res);
+		}
+	} break;
+
+	case CONTROLLER_TO_DAEMON__COMMAND__CONTAINER_EXEC_WINSIZE: {
+		IF_NULL_RETURN(container);
+
+		if (!msg->has_exec_winsize_rows || !msg->has_exec_winsize_cols) {
+			WARN("EXEC_WINSIZE without complete window size, ignoring");
+			break;
+		}
+		int wres = container_console_is_attached(container, fd) ?
+				   container_console_set_winsize(container, msg->exec_winsize_rows,
+								 msg->exec_winsize_cols, fd) :
+				   container_set_exec_winsize(container, msg->exec_winsize_rows,
+							      msg->exec_winsize_cols, fd);
+		if (wres < 0)
+			ERROR("Failed to set window size of exec'ed process");
 	} break;
 
 	case CONTROLLER_TO_DAEMON__COMMAND__CONTAINER_CHANGE_TOKEN_PIN: {
@@ -1902,6 +1900,22 @@ control_cb_recv_message_local(int fd, unsigned events, event_io_t *io, void *dat
 
 connection_err:
 	cmld_container_ctrl_with_input_abort();
+
+	/*
+	 * let the modules release a session bound to this connection: c_run
+	 * kills an ephemeral run session or detaches the persistent one,
+	 * c_console detaches the console. control keeps no per-connection
+	 * session state (a container may be gone by now), so ask every
+	 * container; modules ignore connections they do not know.
+	 */
+	for (int i = 0; i < cmld_containers_get_count(); i++) {
+		container_t *c = cmld_container_get_by_index(i);
+		if (!c)
+			continue;
+		container_exec_detach(c, fd);
+		container_console_detach(c, fd);
+	}
+
 	event_remove_io(io);
 	event_io_free(io);
 	if (close(fd) < 0)
