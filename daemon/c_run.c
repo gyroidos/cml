@@ -96,7 +96,12 @@ typedef struct c_run_session {
 	ssize_t argc;
 	char **argv;
 	char *env_term;
+	int seccomp_sock_cmld;
+	int seccomp_sock_child;
 } c_run_session_t;
+
+// sent by cmld to the exec child once the seccomp notifier is attached
+#define C_RUN_SECCOMP_SYNC_MSG_OK 1
 
 #if !defined(__GLIBC__)
 #include <sys/syscall.h>
@@ -130,6 +135,14 @@ c_run_session_new(c_run_t *run, int create_pty, char *cmd, ssize_t argc, char **
 		return NULL;
 	}
 
+	// socketpair to receive the seccomp notify fd number from the exec child
+	int sfd[2];
+
+	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sfd)) {
+		ERROR_ERRNO("Could not create socketpair for seccomp notify fd handover!");
+		return NULL;
+	}
+
 	c_run_session_t *session = mem_new0(c_run_session_t, 1);
 	session->fd = session_fd;
 	session->run = run;
@@ -138,6 +151,8 @@ c_run_session_new(c_run_t *run, int create_pty, char *cmd, ssize_t argc, char **
 	session->pty_slave_name = NULL;
 	session->pty_slave_fd = -1;
 	session->pty_master_io = NULL;
+	session->seccomp_sock_cmld = sfd[0];
+	session->seccomp_sock_child = sfd[1];
 
 	session->cmd = mem_strdup(cmd);
 	session->argc = argc;
@@ -173,6 +188,10 @@ c_run_session_free(c_run_session_t *session)
 	mem_free_array((void *)session->argv, session->argc);
 	if (session->env_term)
 		mem_free0(session->env_term);
+	if (session->seccomp_sock_cmld != -1)
+		close(session->seccomp_sock_cmld);
+	if (session->seccomp_sock_child != -1)
+		close(session->seccomp_sock_child);
 	mem_free0(session);
 }
 
@@ -522,6 +541,24 @@ do_exec(void *data)
 	ASSERT(data);
 	c_run_session_t *session = data;
 
+	int notify_fd = container_exec_seccomp_install(session->run->container);
+	IF_TRUE_GOTO(-1 == notify_fd, error);
+
+	if (fd_write(session->seccomp_sock_child, (char *)&notify_fd, sizeof(notify_fd)) < 0) {
+		ERROR_ERRNO("Could not send seccomp notify fd number to cmld");
+		goto error;
+	}
+
+	// do not proceed before cmld has attached the notifier of our seccomp filter
+	char msg = 0;
+	if (fd_read(session->seccomp_sock_child, &msg, 1) != 1 ||
+	    msg != C_RUN_SECCOMP_SYNC_MSG_OK) {
+		ERROR("Seccomp notifier of exec'ed process not attached by cmld");
+		goto error;
+	}
+	close(session->seccomp_sock_child);
+	session->seccomp_sock_child = -1;
+
 	IF_TRUE_GOTO(-1 == c_run_join_container(session->run), error);
 
 	TRACE("[EXEC]: Executing command %s in process with PID: %d, PGID: %d, PPID: %d",
@@ -611,6 +648,47 @@ c_run_cb_output(UNUSED int fd, unsigned events, event_io_t *io, void *data)
 	}
 }
 
+/*
+ * Runs in cmld directly after cloning the exec helper
+ */
+static int
+c_run_seccomp_attach(c_run_session_t *session)
+{
+	int notify_fd = -1;
+	int ret = -1;
+
+	// close the child's end in cmld, so the read below hits EOF if the child dies early
+	close(session->seccomp_sock_child);
+	session->seccomp_sock_child = -1;
+
+	if (sizeof(notify_fd) !=
+	    fd_read(session->seccomp_sock_cmld, (char *)&notify_fd, sizeof(notify_fd))) {
+		ERROR("Failed to receive seccomp notify fd number of exec'ed process");
+		goto out;
+	}
+
+	// notify_fd == 0: syscall emulation is not active for this container
+	if (0 != notify_fd && container_exec_seccomp_attach(session->run->container,
+							    session->active_exec_pid, notify_fd)) {
+		ERROR("Failed to attach seccomp notifier of exec'ed process");
+		goto out;
+	}
+
+	// let the exec child proceed
+	char msg = C_RUN_SECCOMP_SYNC_MSG_OK;
+	if (fd_write(session->seccomp_sock_cmld, &msg, 1) != 1) {
+		ERROR_ERRNO("Failed to send seccomp sync message to exec'ed process");
+		goto out;
+	}
+
+	ret = 0;
+out:
+	// on error, the exec child reads EOF and exits
+	close(session->seccomp_sock_cmld);
+	session->seccomp_sock_cmld = -1;
+	return ret;
+}
+
 static int
 c_run_prepare_exec(c_run_session_t *session)
 {
@@ -696,6 +774,9 @@ c_run_prepare_exec(c_run_session_t *session)
 			goto error;
 		}
 
+		// confine the exec'ed process with the container's seccomp filter
+		IF_TRUE_GOTO(c_run_seccomp_attach(session) < 0, error);
+
 		// the exec child inherited the slave fd; cmld no longer needs it
 		close(session->pty_slave_fd);
 		session->pty_slave_fd = -1;
@@ -719,6 +800,9 @@ c_run_prepare_exec(c_run_session_t *session)
 			TRACE("Failed to fork() ...\n");
 			goto error;
 		}
+
+		// confine the exec'ed process with the container's seccomp filter
+		IF_TRUE_GOTO(c_run_seccomp_attach(session) < 0, error);
 
 		return 0;
 	}
@@ -773,7 +857,13 @@ c_run_session_start(c_run_t *run, c_run_session_t *session)
 error:
 	TRACE("An error occurred.");
 	run->sessions = list_remove(run->sessions, session);
+
+	// no SIGCHLD handler is registered yet; reap the killed exec helper here
+	pid_t pid = session->active_exec_pid;
 	c_run_session_cleanup(session);
+	if (pid > 0 && proc_waitpid(pid, NULL, 0) < 0)
+		WARN_ERRNO("Could not reap exec helper %d", pid);
+
 	c_run_session_free(session);
 	return -1;
 }
