@@ -31,13 +31,13 @@
 #define GUESTOS_STUB_H
 
 #include "guestos.h"
+#include "signed_config.h"
 
 void
 guestos_mgr_update_images(void);
 
 int
-guestos_mgr_push_config(unsigned char *cfg, size_t cfglen, unsigned char *sig, size_t siglen,
-			unsigned char *cert, size_t certlen);
+guestos_mgr_push_config(const signed_config_t *sc, int resp_fd);
 
 size_t
 guestos_mgr_get_guestos_count(void);

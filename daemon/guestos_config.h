@@ -44,35 +44,19 @@ typedef GuestOSConfig guestos_config_t;
 /******************************************************************************/
 
 /**
- * Loads a GuestOS config from the given file.
- * @param file the file from which to load the config
- * @return the guestos_config_t instance or NULL on error
- */
-guestos_config_t *
-guestos_config_new_from_file(const char *file);
-
-/**
  * Loads a GuestOS config from the given buffer.
  * @param buf the buffer containing the GuestOS config
  * @param buflen the length of the config in the buffer
  * @return the guestos_config_t instance or NULL on error
  */
 guestos_config_t *
-guestos_config_new_from_buffer(unsigned char *buf, size_t buflen);
+guestos_config_new_from_buffer(const unsigned char *buf, size_t buflen);
 
 /**
  * Frees the given guestos_config_t instance.
  */
 void
 guestos_config_free(guestos_config_t *cfg);
-
-/**
- * Serializes the GuestOS config structure and writes is to the given file.
- * @param cfg the guestos_config_t instance with the config to be serialized
- * @param file the file to which to write the serialized GuestOS config
- */
-int
-guestos_config_write_to_file(const guestos_config_t *cfg, const char *file);
 
 /******************************************************************************/
 

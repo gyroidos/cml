@@ -51,42 +51,6 @@ typedef struct guestos guestos_t;
 /******************************************************************************/
 
 /**
- * Returns a new string with the full path of the GuestOS config file.
- * Must be free'd.
- * @param dir the GuestOS directory
- */
-char *
-guestos_get_cfg_file_new(const char *dir);
-
-/**
- * Returns a new string with the full path of the GuestOS signature file.
- * Must be free'd.
- * @param dir the GuestOS directory
- */
-char *
-guestos_get_sig_file_new(const char *dir);
-
-/**
- * Returns a new string with the full path of the GuestOS certificate file.
- * Must be free'd.
- * @param dir the GuestOS directory
- */
-char *
-guestos_get_cert_file_new(const char *dir);
-
-/******************************************************************************/
-
-/**
- * Loads the indicated GuestOS config file with the specified basepath
- * under which it expects its associated files (e.g. images).
- * @param file the GuestOS config file to load
- * @param basepath the base path for GuestOSes
- * @return the loaded GuestOS instance or NULL on failure
- */
-guestos_t *
-guestos_new_from_file(const char *file, const char *basepath);
-
-/**
  * Loads the GuestOS config from the given buffer with the specified basepath
  * under which it expects its associated files (e.g. images).
  * @param buf the buffer containing the GuestOS config
@@ -95,7 +59,7 @@ guestos_new_from_file(const char *file, const char *basepath);
  * @return the loaded GuestOS instance or NULL on failure
  */
 guestos_t *
-guestos_new_from_buffer(unsigned char *buf, size_t buflen, const char *basepath);
+guestos_new_from_buffer(const unsigned char *buf, size_t buflen, const char *basepath);
 
 /**
  * Frees the given GuestOS instance.
@@ -203,27 +167,6 @@ guestos_images_flash(guestos_t *os);
  */
 void
 guestos_purge(guestos_t *os);
-
-/**
- * Returns a string with the full path of the GuestOS config file.
- * @param os the GuestOS instance
- */
-const char *
-guestos_get_cfg_file(const guestos_t *os);
-
-/**
- * Returns a string with the full path of the GuestOS signature file.
- * @param os the GuestOS instance
- */
-const char *
-guestos_get_sig_file(const guestos_t *os);
-
-/**
- * Returns a string with the full path of the GuestOS certificate file.
- * @param os the GuestOS instance
- */
-const char *
-guestos_get_cert_file(const guestos_t *os);
 
 /**
  * Returns the GuestOS directory where its files are expected.

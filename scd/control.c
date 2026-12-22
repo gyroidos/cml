@@ -138,26 +138,9 @@ switch_proto_hash_algo(int hash_algo)
 	return NULL;
 }
 
-static char *
-write_to_tmpfile_new(unsigned char *buf, size_t buflen)
-{
-	char *file = mem_strdup("/tmp/tmpXXXXXXXX");
-	int fd = mkstemp(file);
-	if (fd != -1) {
-		int len = fd_write(fd, (char *)buf, buflen);
-		close(fd);
-		if (len >= 0 && (size_t)len == buflen)
-			return file;
-		ERROR("Failed to write entire data (%zu bytes) to temp file %s", buflen, file);
-	} else {
-		ERROR("Failed to create temp file.");
-	}
-	mem_free0(file);
-	return NULL;
-}
-
 struct verify_cert_ca_cb_data {
-	const char *cert_file;
+	const uint8_t *cert_buf;
+	size_t cert_len;
 	bool ignore_time;
 	bool verified;
 };
@@ -169,7 +152,8 @@ scd_control_verify_cert_ca_cb(const char *path, const char *file, void *data)
 	struct verify_cert_ca_cb_data *cb_data = data;
 	char *ca_file = mem_printf("%s/%s", path, file);
 
-	if (ssl_verify_certificate(cb_data->cert_file, ca_file, cb_data->ignore_time) != 0) {
+	if (ssl_verify_certificate_from_buf(cb_data->cert_buf, cb_data->cert_len, ca_file,
+					    cb_data->ignore_time) != 0) {
 		ERROR("Error during certificate validation using ca: %s", ca_file);
 		cb_data->verified = false;
 		ret = 1;
@@ -189,21 +173,27 @@ scd_control_verify_cert_ca_cb(const char *path, const char *file, void *data)
  * It wraps the corresponding OpenSSL calls.
  */
 static TokenToDaemon__Code
-scd_control_handle_verify(const char *verify_data_file, const char *verify_sig_file,
-			  const char *verify_cert_file, bool ignore_time, const char *hash_algo)
+scd_control_handle_verify(const uint8_t *data_buf, size_t data_len, const uint8_t *sig_buf,
+			  size_t sig_len, const uint8_t *cert_buf, size_t cert_len,
+			  bool ignore_time, const char *hash_algo)
 {
 	int ret;
 	TokenToDaemon__Code out_code = TOKEN_TO_DAEMON__CODE__CRYPTO_VERIFY_ERROR;
 	IF_NULL_RETVAL(hash_algo, out_code);
+	IF_TRUE_RETVAL_ERROR(!data_buf || !data_len, out_code);
+	IF_TRUE_RETVAL_ERROR(!sig_buf || !sig_len, out_code);
+	IF_TRUE_RETVAL_ERROR(!cert_buf || !cert_len, out_code);
 
 	bool verified = false;
-	// At first, we explicitly assume that the file to be verified is a software update file,
+	// At first, we explicitly assume that the data to be verified is a software update,
 	// and we thus use the software signing root CA.
-	if ((ret = ssl_verify_certificate(verify_cert_file, SSIG_ROOT_CERT, ignore_time)) == 0) {
+	if ((ret = ssl_verify_certificate_from_buf(cert_buf, cert_len, SSIG_ROOT_CERT,
+						   ignore_time)) == 0) {
 		verified = true;
 	} else {
 		// Try all CA files in trusted CA store
-		struct verify_cert_ca_cb_data cb_data = { .cert_file = verify_cert_file,
+		struct verify_cert_ca_cb_data cb_data = { .cert_buf = cert_buf,
+							  .cert_len = cert_len,
 							  .ignore_time = ignore_time,
 							  .verified = false };
 
@@ -223,7 +213,8 @@ scd_control_handle_verify(const char *verify_data_file, const char *verify_sig_f
 	// Retry with Local CA if one exists
 	IF_FALSE_RETVAL(file_exists(LOCALCA_ROOT_CERT), out_code);
 
-	if ((ret = ssl_verify_certificate(verify_cert_file, LOCALCA_ROOT_CERT, ignore_time)) == 0) {
+	if ((ret = ssl_verify_certificate_from_buf(cert_buf, cert_len, LOCALCA_ROOT_CERT,
+						   ignore_time)) == 0) {
 		goto do_signature;
 	} else if (ret == -1) {
 		ERROR("Certificate not a valid local ssig cert");
@@ -235,8 +226,8 @@ scd_control_handle_verify(const char *verify_data_file, const char *verify_sig_f
 	return out_code;
 
 do_signature:
-	if ((ret = ssl_verify_signature(verify_cert_file, verify_sig_file, verify_data_file,
-					hash_algo)) == 0) {
+	if ((ret = ssl_verify_signature_from_buf(cert_buf, cert_len, sig_buf, sig_len, data_buf,
+						 data_len, hash_algo)) == 0) {
 		out_code = (verified) ? TOKEN_TO_DAEMON__CODE__CRYPTO_VERIFY_GOOD :
 					TOKEN_TO_DAEMON__CODE__CRYPTO_VERIFY_LOCALLY_SIGNED;
 	} else if (ret == -1) {
@@ -685,54 +676,26 @@ scd_control_handle_crypto_message(const DaemonToToken *msg, int fd)
 			mem_free0(hash);
 	} break;
 	/*
-	 * This case handles verify requests as part of TSF.CML.Updates
+	 * This case handles verify requests as part of TSF.CML.SecureCompartmentInit
+	 * and TSF.CML.Updates
 	 */
 	case DAEMON_TO_TOKEN__CODE__CRYPTO_VERIFY_BUF: {
 		TokenToDaemon out = TOKEN_TO_DAEMON__INIT;
 		out.code = TOKEN_TO_DAEMON__CODE__CRYPTO_VERIFY_ERROR;
-		char *tmp_data_file =
-			write_to_tmpfile_new(msg->verify_data_buf.data, msg->verify_data_buf.len);
-		char *tmp_sig_file =
-			write_to_tmpfile_new(msg->verify_sig_buf.data, msg->verify_sig_buf.len);
-		char *tmp_cert_file =
-			write_to_tmpfile_new(msg->verify_cert_buf.data, msg->verify_cert_buf.len);
 		bool ignore_time = (msg->has_verify_ignore_time && msg->verify_ignore_time) ?
 					   msg->verify_ignore_time :
 					   false;
-		if (tmp_data_file && tmp_sig_file && tmp_cert_file) {
-			out.code =
-				scd_control_handle_verify(tmp_data_file, tmp_sig_file,
-							  tmp_cert_file, ignore_time,
-							  switch_proto_hash_algo(msg->hash_algo));
+		if (msg->has_verify_data_buf && msg->has_verify_sig_buf &&
+		    msg->has_verify_cert_buf) {
+			out.code = scd_control_handle_verify(
+				msg->verify_data_buf.data, msg->verify_data_buf.len,
+				msg->verify_sig_buf.data, msg->verify_sig_buf.len,
+				msg->verify_cert_buf.data, msg->verify_cert_buf.len, ignore_time,
+				switch_proto_hash_algo(msg->hash_algo));
+		} else {
+			ERROR("CRYPTO_VERIFY_BUF request is missing data, signature or certificate");
 		}
 
-		protobuf_send_message(fd, (ProtobufCMessage *)&out);
-		if (tmp_data_file) {
-			unlink(tmp_data_file);
-			mem_free0(tmp_data_file);
-		}
-		if (tmp_sig_file) {
-			unlink(tmp_sig_file);
-			mem_free0(tmp_sig_file);
-		}
-		if (tmp_cert_file) {
-			unlink(tmp_cert_file);
-			mem_free0(tmp_cert_file);
-		}
-
-	} break;
-	/*
-	 * This case handles verify requests as part of TSF.CML.SecureCompartmentInit
-	 */
-	case DAEMON_TO_TOKEN__CODE__CRYPTO_VERIFY_FILE: {
-		TRACE("SCD: Handle messsage CRYPTO_VERIFY_FILE");
-		TokenToDaemon out = TOKEN_TO_DAEMON__INIT;
-		bool ignore_time = (msg->has_verify_ignore_time && msg->verify_ignore_time) ?
-					   msg->verify_ignore_time :
-					   false;
-		out.code = scd_control_handle_verify(msg->verify_data_file, msg->verify_sig_file,
-						     msg->verify_cert_file, ignore_time,
-						     switch_proto_hash_algo(msg->hash_algo));
 		protobuf_send_message(fd, (ProtobufCMessage *)&out);
 	} break;
 	default:
@@ -770,7 +733,6 @@ scd_control_cb_recv_message(int fd, unsigned events, event_io_t *io, UNUSED void
 		switch (msg->code) {
 		case DAEMON_TO_TOKEN__CODE__CRYPTO_HASH_FILE:
 		case DAEMON_TO_TOKEN__CODE__CRYPTO_HASH_BUF:
-		case DAEMON_TO_TOKEN__CODE__CRYPTO_VERIFY_FILE:
 		case DAEMON_TO_TOKEN__CODE__CRYPTO_VERIFY_BUF:
 			scd_control_handle_crypto_message(msg, fd);
 			break;

@@ -121,114 +121,64 @@ container_config_proto_to_usb_type(ContainerUsbType type)
  * as part of TSF.CML.SecureCompartmentInit
  */
 static bool
-container_config_verify(const char *prefix, uint8_t *conf_buf, size_t conf_len, uint8_t *sig_buf,
-			size_t sig_len, uint8_t *cert_buf, size_t cert_len)
+container_config_verify(const char *prefix, const signed_config_t *sc)
 {
-	ASSERT(conf_buf);
+	ASSERT(sc);
 	bool ret = false;
-
-	uint8_t *sig = NULL;
-	uint8_t *cert = NULL;
-
-	off_t sig_size = sig_len;
-	off_t cert_size = cert_len;
 
 	if (!cmld_uses_signed_configs()) {
 		TRACE("Signed configuration is disabled, skipping!");
 		return true;
 	}
 
-	if (sig_buf && cert_buf) {
-		TRACE("Copy buffers for sig and cert!");
-		sig = mem_new0(uint8_t, sig_len);
-		memcpy(sig, sig_buf, sig_len);
-		cert = mem_new0(uint8_t, cert_len);
-		memcpy(cert, cert_buf, cert_len);
-	} else {
-		TRACE("Read sig and cert from files!");
-		char *sig_file = mem_printf("%s.sig", prefix);
-		char *cert_file = mem_printf("%s.cert", prefix);
-		sig_size = file_size(sig_file);
-		if (sig_size > 0) {
-			sig = mem_alloc(sig_size);
-			if (-1 == file_read(sig_file, (char *)sig, sig_size)) {
-				ERROR("Failed to read sig file '%s'!", sig_file);
-				mem_free0(sig);
-				sig = NULL;
-			}
-		}
-		cert_size = file_size(cert_file);
-		if (cert_size > 0) {
-			cert = mem_alloc(cert_size);
-			if (-1 == file_read(cert_file, (char *)cert, cert_size)) {
-				ERROR("Failed to read cert file '%s'!", cert_file);
-				mem_free0(cert);
-				cert = NULL;
-			}
-		}
-		mem_free0(sig_file);
-		mem_free0(cert_file);
-	}
+	IF_FALSE_GOTO(signed_config_is_signed(sc), out);
 
-	// check cert and signature buffers
-	IF_TRUE_GOTO(cert_size <= 0 || sig_size <= 0 || cert == NULL || sig == NULL, out);
-
-	crypto_verify_result_t verify_result = crypto_verify_buf_block(
-		conf_buf, conf_len, sig, sig_size, cert, cert_size, C_CONFIG_VERIFY_HASH_ALGO);
+	crypto_verify_result_t verify_result =
+		signed_config_verify_block(sc, C_CONFIG_VERIFY_HASH_ALGO);
 
 	ret = (verify_result == VERIFY_GOOD) ? true : false;
 out:
 	INFO("Verify Result of target with prefix '%s': %s", prefix, ret ? "GOOD" : "UNSIGNED");
 
-	mem_free0(sig);
-	mem_free0(cert);
 	return ret;
 }
 
 container_config_t *
-container_config_new(const char *file, const uint8_t *buf, size_t len, uint8_t *sig_buf,
-		     size_t sig_len, uint8_t *cert_buf, size_t cert_len)
+container_config_new(const char *file, const signed_config_t *sc)
 {
 	ContainerConfig *ccfg = NULL;
-	uint8_t *buf_internal = NULL;
+	signed_config_t *sc_file = NULL;
 	container_config_t *config = NULL;
 
 	ASSERT(file);
-	off_t conf_len = len;
 
 	char *prefix = file_get_prefix_new(file, ".conf");
 	if (!prefix)
 		goto out;
 
-	// check if config comes from buffer or needs to be read from file
-	if (buf == NULL) {
+	// check if config is provided or needs to be read from file
+	if (sc == NULL) {
 		DEBUG("Loading container config from file \"%s\".", file);
-		conf_len = file_size(file);
-		if (conf_len > 0) {
-			buf_internal = mem_alloc(conf_len);
-			if (-1 == file_read(file, (char *)buf_internal, conf_len)) {
-				mem_free0(buf_internal);
-				buf_internal = NULL;
-			}
+		sc_file = signed_config_new_from_files(prefix);
+		if (!sc_file) {
+			ERROR("Failed to load container config from file \"%s\".", file);
+			goto out;
 		}
 	} else {
 		DEBUG("Loading container config from buf storing to file \"%s\".", file);
-		buf_internal = mem_new0(uint8_t, conf_len);
-		memcpy(buf_internal, buf, conf_len);
 	}
 
-	if (!buf_internal) {
-		ERROR("Failed to read container config from file %s.", file);
-		goto out;
-	}
+	const signed_config_t *sc_cfg = sc ? sc : sc_file;
 
-	if (!container_config_verify(prefix, buf_internal, conf_len, sig_buf, sig_len, cert_buf,
-				     cert_len)) {
+	if (!container_config_verify(prefix, sc_cfg)) {
 		ERROR("Failed verify signature of container config for file \"%s\".", file);
 		goto out;
 	}
 
-	ccfg = (ContainerConfig *)protobuf_message_new_from_buf(buf_internal, conf_len,
+	size_t conf_len;
+	const uint8_t *conf_buf = signed_config_get_cfg(sc_cfg, &conf_len);
+
+	ccfg = (ContainerConfig *)protobuf_message_new_from_buf(conf_buf, conf_len,
 								&container_config__descriptor);
 	if (!ccfg) {
 		WARN("Failed loading container config from buf");
@@ -239,7 +189,7 @@ container_config_new(const char *file, const uint8_t *buf, size_t len, uint8_t *
 	config->file = mem_strdup(file);
 	config->cfg = ccfg;
 out:
-	mem_free0(buf_internal);
+	signed_config_free(sc_file);
 	mem_free0(prefix);
 	return config;
 }
